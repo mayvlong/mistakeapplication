@@ -1,0 +1,4561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f7f9">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="错题回顾助手：本地错题与词句卡片复习工具，数据只存在本机。">
+<title>错题回顾助手</title>
+<!--
+  错题回顾助手 · 单文件版（离线可用，零外部依赖）
+
+  唯一的网络请求：AI 复盘页里点「确认发送」时，把你勾选的题目纯文本发给你自己配置的
+  DeepSeek 兼容接口一次（Key 只放请求头，不进地址栏 / 日志 / 导出备份）。其余功能全程不联网。
+
+  自检清单（打开后按顺序各试一遍，6 项都能完成即通过）：
+  1. 录入一道数学错题：顶部选「数学」→ 底部「录入」→ 填题干 + 点一个错因 → 保存
+  2. 录一个英语单词：切到「英语」→「录入」→ 单词 / 音标 / 词性释义 → 保存
+  3. 卡片翻面：底部「复习」→ 错题回顾（或单词回顾）→ 开始 → 点卡片，能看到卡点/答案
+  4. 选「会了」后刷新页面：首页待复习数变化，条目和复习记录都还在
+  5. 切到「概览」页：能看到待复习数、预计清空时间、完成率等数字
+  6. 设置里新增一个学科：名称 + 模板 + 逗号分隔错因 → 保存，顶部学科栏立刻出现并能录入
+
+  图片：优先 IndexedDB；不可用时退到容量很小的 LocalStorage 兜底，并在顶部提示。
+  存不进图片只会提示「本题只保存了文字」，不影响文字数据。
+-->
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="错题本">
+<style>
+/* =========================================================
+   styles.css —— 移动端优先 / 竖屏 / 触控友好 / 电脑居中
+   ========================================================= */
+
+:root {
+  --bg-page: #eef1f5;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --text: #1b1f27;
+  --text-2: #5b6472;
+  --muted: #8a93a1;
+  --line: #e6e9ef;
+  --line-2: #dfe3ea;
+  --brand: #2f6feb;
+  --brand-dark: #1d4fb8;
+  --brand-weak: #eaf1fe;
+  --ok: #0f9d76;
+  --ok-weak: #e8f6f1;
+  --warn: #c9761b;
+  --warn-weak: #fdf3e4;
+  --bad: #d94a4f;
+  --bad-weak: #fdeeee;
+  --radius: 16px;
+  --radius-sm: 12px;
+  --tabh: 78px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  overscroll-behavior-y: none;
+}
+
+#app {
+  max-width: 520px;
+  margin: 0 auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  padding-bottom: calc(var(--tabh) + 4px);
+  position: relative;
+}
+
+@media (min-width: 560px) {
+  #app {
+    box-shadow: 0 0 0 1px rgba(16, 24, 40, .05), 0 12px 40px rgba(16, 24, 40, .06);
+  }
+}
+
+button { font-family: inherit; }
+
+/* ---------------- 顶部 ---------------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 54px;
+  padding: 0 14px;
+  background: rgba(246, 247, 249, .96);
+  -webkit-backdrop-filter: saturate(180%) blur(10px);
+  backdrop-filter: saturate(180%) blur(10px);
+  border-bottom: 1px solid rgba(230, 233, 239, .9);
+}
+.topbar-title { font-size: 16px; font-weight: 500; flex: 1; }
+.topbar-note { font-size: 12px; color: var(--muted); }
+.topbar-flat { border-bottom: none; background: transparent; backdrop-filter: none; }
+
+.timer {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+/* ---------------- 学科切换 ---------------- */
+.subj-bar { padding: 10px 12px 2px; }
+.scroll-x {
+  overflow-x: auto;
+  flex-wrap: nowrap !important;
+  padding-bottom: 6px;
+  scrollbar-width: none;
+}
+.scroll-x::-webkit-scrollbar { display: none; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s, border-color .12s;
+}
+.chip:active { transform: scale(.97); }
+.chip.is-on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.chip-add { border-style: dashed; color: var(--text-2); }
+
+/* ---------------- 区块 ---------------- */
+.section { padding: 0 14px; margin-top: 16px; }
+.section:last-child { margin-bottom: 24px; }
+.sec-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.sec-head h2 { font-size: 14px; font-weight: 500; margin: 0; color: var(--text); letter-spacing: .2px; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.card + .card { margin-top: 10px; }
+.card.empty { color: var(--muted); font-size: 14px; text-align: center; padding: 26px 14px; }
+
+.stack-d > * + * { border-top: 1px solid var(--line); }
+
+/* ---------------- 行 ---------------- */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.stack-d > .row:first-child { padding-top: 2px; }
+.stack-d > .row:last-child { padding-bottom: 2px; }
+.row-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.row-main b { font-weight: 500; font-size: 15px; }
+.row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.arrow { color: var(--muted); font-size: 18px; }
+
+.pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.pill-hot { background: var(--brand-weak); color: var(--brand-dark); }
+.pill-ok { background: var(--ok-weak); color: var(--ok); }
+
+/* ---------------- 按钮 ---------------- */
+.btn {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform .08s, background .12s;
+}
+.btn:active { transform: scale(.98); }
+.btn[disabled] { opacity: .45; pointer-events: none; }
+.btn-primary { background: var(--brand); color: #fff; }
+.btn-primary:active { background: var(--brand-dark); }
+.btn-ghost { border-color: var(--line-2); color: var(--text); }
+.btn-lg { height: 52px; font-size: 16px; width: 100%; }
+.btn-sm { height: 36px; font-size: 13px; padding: 0 12px; }
+.btn-mini { height: 32px; font-size: 13px; padding: 0 10px; border-radius: 9px; border-color: var(--line-2); background: var(--surface); }
+.btn.danger, .link-btn.danger { color: var(--bad); }
+.link-btn { background: none; border: 0; padding: 0 0 0 8px; font-size: 12px; color: var(--brand); cursor: pointer; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.btn-row .btn { flex: 1 1 auto; }
+
+/* ---------------- 表单 ---------------- */
+.form { padding: 4px 14px 0; padding-bottom: 84px; }
+.field { margin-top: 14px; }
+.flabel { display: block; font-size: 13px; color: var(--text-2); margin: 12px 0 6px; }
+.field > .flabel:first-child { margin-top: 0; }
+.field.hidden { display: none; }
+
+.input {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47, 111, 235, .12); }
+.textarea { height: auto; padding: 10px 12px; line-height: 1.55; resize: vertical; min-height: 44px; }
+.input-sm { height: 36px; font-size: 13px; margin-top: 8px; }
+.input-inline { width: 128px; height: 36px; font-size: 14px; text-align: right; }
+select.input {
+  background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a93a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 34px;
+}
+
+.chips + .input { margin-top: 8px; }
+
+.save-bar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--tabh) + env(safe-area-inset-bottom));
+  width: 100%;
+  max-width: 520px;
+  padding: 10px 14px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  z-index: 40;
+}
+
+.img-field { margin-top: 2px; }
+.img-drop {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-sm);
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--surface-2);
+}
+.preview { width: 100%; max-height: 300px; object-fit: contain; border-radius: var(--radius-sm); background: var(--surface-2); display: block; }
+.file-btn { position: relative; overflow: hidden; }
+.img-missing {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--surface-2);
+}
+
+.hint { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 8px 0 0; }
+.hint.center { text-align: center; }
+.warn-text { color: var(--warn); }
+
+.divider { height: 1px; background: var(--line); margin: 14px 0 4px; }
+
+.switch { position: relative; display: inline-block; width: 46px; height: 27px; flex: none; }
+.switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
+.switch i {
+  position: absolute; inset: 0;
+  background: #d4d9e2; border-radius: 999px; transition: background .18s;
+  pointer-events: none;
+}
+.switch i::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 21px; height: 21px;
+  background: #fff; border-radius: 50%; transition: transform .18s;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .2);
+}
+.switch input:checked + i { background: var(--brand); }
+.switch input:checked + i::after { transform: translateX(19px); }
+
+/* ---------------- 摘要 ---------------- */
+.sum-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.sum-grid > div { display: flex; flex-direction: column; }
+.sum-grid b { font-size: 22px; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.sum-grid span { font-size: 12px; color: var(--muted); }
+
+.kv { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; }
+.kv + .kv { border-top: 1px solid #f2f4f7; }
+.kv-k { color: var(--text-2); font-size: 13px; flex: none; }
+.kv-v { text-align: right; }
+.kv-top { align-items: flex-start; }
+.kv-block { flex-direction: column; align-items: flex-start; gap: 4px; }
+.kv-block .kv-v { text-align: left; }
+
+.tag-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #f0f2f7;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tag-brand { background: var(--brand-weak); color: var(--brand-dark); }
+.tag-warn { background: var(--warn-weak); color: var(--warn); }
+.tag-ok { background: var(--ok-weak); color: var(--ok); }
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+
+/* ---------------- 复习中心 / 起始页 ---------------- */
+.pool + .pool { margin-top: 10px; }
+.pool-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pool-head b { font-size: 15px; font-weight: 500; }
+.pool-head span { font-size: 12px; }
+
+.start { text-align: left; }
+.start-title { font-size: 20px; font-weight: 500; }
+.start-meta { font-size: 13px; color: var(--text-2); margin: 4px 0 16px; }
+.start .btn-lg { margin-bottom: 12px; }
+
+.inline-input { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
+.inline-input input {
+  width: 74px; height: 38px; padding: 0 10px; text-align: center;
+  border: 1px solid var(--line-2); border-radius: 10px; font-size: 15px; font-family: inherit; background: #fff; color: var(--text);
+}
+.inline-input .btn { flex: none; }
+.inline-input b { color: var(--text); font-size: 15px; }
+
+.done { text-align: center; padding: 28px 16px; }
+.done-emoji { width: 34px; height: 34px; border-radius: 8px; background: var(--ok-weak); color: var(--ok); margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+
+/* ---------------- 卡片复习 ---------------- */
+.view-cards { display: flex; flex-direction: column; min-height: calc(100dvh - var(--tabh)); padding-bottom: 4px; }
+.view-cards .section { padding: 0 14px; }
+
+.progress { height: 3px; background: #e3e7ee; margin: 0 14px; border-radius: 2px; overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--brand); transition: width .25s; }
+
+.card-stage { flex: 1; min-height: 340px; padding: 12px 14px 8px; perspective: 1600px; display: flex; }
+.flip {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform .45s cubic-bezier(.2, .75, .25, 1);
+  cursor: pointer;
+}
+.flip.flipped { transform: rotateY(180deg); }
+
+.face {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+.face.back { transform: rotateY(180deg); }
+.face-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.face-tip { margin-top: auto; padding-top: 14px; text-align: center; font-size: 12px; color: var(--muted); }
+
+.q-img { width: 100%; border-radius: 12px; display: block; margin-bottom: 10px; background: var(--surface-2); }
+.q-stem { font-size: 15px; line-height: 1.65; }
+
+.word-face { margin: auto 0; text-align: center; }
+.word { font-size: 34px; font-weight: 500; letter-spacing: .5px; word-break: break-word; }
+.phon { font-size: 15px; color: var(--muted); margin-top: 10px; }
+.scene-face { margin: auto 0; }
+.scene { font-size: 22px; line-height: 1.5; margin-top: 10px; }
+
+.bk { margin-top: 12px; }
+.bk-h { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.bk-b { font-size: 15px; line-height: 1.6; word-break: break-word; }
+.bk-edit { border-top: 1px dashed var(--line-2); padding-top: 12px; }
+
+.rate-bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+  padding: 6px 14px calc(10px + env(safe-area-inset-bottom));
+}
+.rate-bar.disabled { opacity: .5; }
+.rate {
+  height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+.rate:active { transform: scale(.98); }
+.rate-known { background: var(--ok-weak); border-color: #c6e8dc; color: var(--ok); }
+.rate-fuzzy { background: var(--warn-weak); border-color: #f0ddbf; color: var(--warn); }
+.rate-unknown { background: var(--bad-weak); border-color: #f3d2d2; color: var(--bad); }
+
+.remain-note { text-align: center; font-size: 12px; color: var(--muted); padding: 0 14px 10px; }
+
+/* ---------------- 记录行 ---------------- */
+.log-row { display: flex; gap: 10px; padding: 10px 0; align-items: flex-start; }
+.log-btn {
+  width: 100%;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.stack-d > .log-btn:first-child { border-top: 0; padding-top: 2px; }
+.log-time { font-size: 12px; color: var(--muted); width: 44px; flex: none; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.log-main { display: flex; flex-direction: column; min-width: 0; }
+
+/* ---------------- 概览 ---------------- */
+.hero { text-align: center; padding: 22px 14px 18px; }
+.hero-num { font-size: 46px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.hero-label { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+.hero-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+.dist-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; }
+.dist-k { width: 110px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.dist-bar { flex: 1; height: 8px; background: #f0f2f7; border-radius: 999px; overflow: hidden; }
+.dist-bar i { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
+.dist-bar i.warn { background: #e0a458; }
+.dist-row b { width: 26px; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 92px; }
+.bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+.bar-col i { width: 100%; max-width: 26px; background: var(--brand-weak); border-radius: 4px 4px 2px 2px; }
+.bar-col b { font-size: 11px; color: var(--text-2); font-weight: 500; height: 14px; }
+.bar-col span { font-size: 10px; color: var(--muted); }
+
+/* ---------------- 提示 / 通知 ---------------- */
+.banner-slot { padding: 0 14px; }
+.banner-slot.on { padding-top: 10px; }
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--brand-weak);
+  border: 1px solid #cfe0fd;
+  border-radius: 14px;
+  padding: 12px;
+  cursor: pointer;
+}
+.banner-text { flex: 1; font-size: 13px; line-height: 1.55; color: var(--brand-dark); }
+.banner-x { background: none; border: 0; font-size: 18px; line-height: 1; color: var(--brand-dark); padding: 0 2px; cursor: pointer; }
+
+.notice {
+  margin-top: 12px;
+  background: var(--warn-weak);
+  border-left: 3px solid #e0a458;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #7a5312;
+}
+.advice {
+  margin-top: 12px;
+  background: var(--ok-weak);
+  border-left: 3px solid var(--ok);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabh) + 16px);
+  transform: translate(-50%, 8px);
+  max-width: 86vw;
+  background: rgba(24, 28, 36, .93);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 10px 16px;
+  border-radius: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+  z-index: 60;
+  text-align: center;
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------------- 底部 Tab ---------------- */
+.tabbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  background: rgba(255, 255, 255, .97);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  backdrop-filter: saturate(180%) blur(12px);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: 50;
+}
+.tab {
+  flex: 1;
+  background: none;
+  border: 0;
+  padding: 8px 0 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab-i { width: 22px; height: 22px; display: block; }
+.tab-i svg { width: 22px; height: 22px; display: block; }
+.tab-t { font-size: 11px; }
+.tab.on { color: var(--brand); }
+
+/* ---------------- 桌面端微调 ---------------- */
+@media (min-width: 560px) {
+  .tabbar { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip { transition: none; }
+  .toast { transition: none; }
+}
+
+/* ===== 环境提示条（IndexedDB 不可用时） ===== */
+.env-slot { padding: 0 14px; }
+.env-slot.on { padding-top: 10px; }
+.env-bar {
+  background: #fff4e5;
+  border: 1px solid #f0d6ae;
+  color: #8a5a13;
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ===== 字段配图 ===== */
+.field-attach { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.thumb {
+  width: 64px; height: 64px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: block;
+  flex: none;
+}
+.thumb-empty {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--muted); border-style: dashed;
+}
+.attach-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mini-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 32px; padding: 0 12px;
+  border-radius: 9px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text-2);
+  font-size: 13px; cursor: pointer;
+}
+.mini-btn.danger { color: var(--bad); border-color: #f0d2d2; }
+.q-img-field { width: auto; max-width: 100%; max-height: 300px; margin: 8px 0 0; border-radius: 10px; }
+.q-img-detail { width: auto; max-width: 100%; max-height: 320px; margin-top: 8px; display: block; }
+
+/* ===== 存储诊断输出 ===== */
+.diag {
+  margin-top: 12px; padding: 12px;
+  background: #f7f8fa; border: 1px solid var(--line); border-radius: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px; line-height: 1.65;
+  white-space: pre-wrap; word-break: break-all;
+  max-height: 340px; overflow: auto;
+  -webkit-user-select: text; user-select: text;
+}
+
+
+/* ===== AI 复盘（选题目打包发送） ===== */
+.ai-status { font-size: 12px; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.ai-status.ok { background: var(--ok-weak); color: var(--ok); }
+.ai-status.warn { background: var(--warn-weak); color: var(--warn); }
+
+.ai-cfgbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; text-align: left; cursor: pointer;
+  background: var(--warn-weak); border: 1px solid #f0d6ae; color: #7a5312;
+  border-radius: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.5;
+}
+
+details.ai-cfg > summary,
+details.ai-preview > summary,
+details.ai-hist > summary {
+  list-style: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 14px; font-weight: 500; color: var(--text);
+}
+details.ai-cfg > summary::-webkit-details-marker,
+details.ai-preview > summary::-webkit-details-marker,
+details.ai-hist > summary::-webkit-details-marker { display: none; }
+details.ai-cfg > summary::after { content: '展开'; font-size: 12px; font-weight: 400; color: var(--brand); flex: none; }
+details.ai-cfg[open] > summary::after { content: '收起'; }
+details.ai-cfg[open] > summary { margin-bottom: 8px; }
+details.ai-preview[open] > summary,
+details.ai-hist[open] > summary { margin-bottom: 4px; }
+
+.date-row { display: flex; gap: 10px; }
+.date-row > div { flex: 1; min-width: 0; }
+.date-row .input { padding: 0 8px; font-size: 14px; }
+
+.ai-group-h {
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-size: 12px; color: var(--text-2); font-weight: 500;
+  margin: 12px 2px 6px;
+}
+.ai-group:first-child .ai-group-h { margin-top: 2px; }
+
+.ai-item {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 56px; padding: 8px 12px; margin-bottom: 8px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  cursor: pointer;
+}
+.ai-item.is-sel { border-color: #cfe0fd; background: #f5f9ff; }
+.ai-item input[type="checkbox"] {
+  width: 20px; height: 20px; flex: none; margin: 0;
+  accent-color: var(--brand);
+}
+.ai-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ai-item-title {
+  font-size: 14px; line-height: 1.45; color: var(--text); word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ai-item-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.ai-badge { font-size: 11px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; background: #eef1f6; color: var(--text-2); white-space: nowrap; }
+.ai-badge.img { background: var(--brand-weak); color: var(--brand-dark); }
+.ai-badge.sent { background: var(--ok-weak); color: var(--ok); }
+
+.md-box {
+  margin: 10px 0 0; padding: 12px;
+  background: #f7f8fa; border: 1px solid var(--line); border-radius: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.6; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
+  max-height: 40vh; overflow: auto;
+  -webkit-user-select: text; user-select: text;
+}
+
+.ai-result.ok { border-color: #bfe6d6; background: #f6fcf9; }
+.ai-result.err { border-color: #f3c9c9; background: #fff8f8; }
+.ai-result-h { font-weight: 500; font-size: 15px; margin-bottom: 2px; }
+.ai-result.ok .ai-result-h { color: var(--ok); }
+.ai-result.err .ai-result-h { color: var(--bad); }
+.ai-reply {
+  margin-top: 10px; font-size: 14px; line-height: 1.7; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
+}
+.ai-errmsg { margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--bad); word-break: break-word; }
+
+/* ===== AI 识别结果确认模态（仅纯图片题） ===== */
+body.ai-cf-lock { overflow: hidden; }
+.ai-cf-mask {
+  position: fixed; inset: 0; z-index: 55;
+  background: rgba(15, 20, 30, .45);
+  display: flex; align-items: center; justify-content: center;
+  padding: 14px;
+}
+.ai-cf-panel {
+  width: 100%; max-width: 480px;
+  max-height: 80vh; max-height: 80dvh;
+  display: flex; flex-direction: column;
+  background: var(--surface); border-radius: 16px; overflow: hidden;
+  box-shadow: 0 12px 40px rgba(15, 20, 30, .25);
+}
+.ai-cf-head { flex: none; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.ai-cf-title { font-size: 16px; font-weight: 600; color: var(--text); }
+.ai-cf-sub { margin-top: 4px; font-size: 12px; color: var(--text-2); }
+.ai-cf-body {
+  flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain; padding: 12px 14px;
+}
+.ai-cf-card {
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; margin-bottom: 10px; background: var(--surface);
+}
+.ai-cf-card:last-child { margin-bottom: 0; }
+.ai-cf-card.is-off { opacity: .55; }
+.ai-cf-check {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 32px; font-size: 13px; color: var(--text); cursor: pointer;
+}
+.ai-cf-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--brand); }
+.ai-cf-thumb { margin: 6px 0; }
+.ai-cf-thumb img {
+  max-height: 80px; width: auto; max-width: 100%; display: block;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2);
+}
+.ai-cf-ta {
+  width: 100%; box-sizing: border-box; margin-top: 6px; padding: 9px 10px;
+  border: 1px solid var(--line-strong); border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px; line-height: 1.55; color: var(--text); background: #fbfcfe;
+  min-height: calc(1.55em * 3 + 20px); resize: vertical; white-space: pre-wrap;
+}
+.ai-cf-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.ai-cf-state { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.ai-cf-state.err { color: var(--bad); }
+.ai-cf-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--surface); flex-wrap: wrap;
+}
+.ai-cf-foot-l, .ai-cf-foot-r { display: flex; gap: 8px; align-items: center; }
+@media (max-width: 380px) {
+  .ai-cf-foot { flex-direction: column; align-items: stretch; }
+  .ai-cf-foot-l, .ai-cf-foot-r { justify-content: space-between; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="env-notice" class="env-slot"></div>
+  <div id="banner" class="banner-slot"></div>
+  <main id="view" class="view"></main>
+  <nav id="tabbar" class="tabbar" aria-label="主导航"></nav>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script>
+'use strict';
+
+/* =========================================================
+ * config.js —— 全局参数 / 学科配置 / 错因选项 / 复习模板配置
+ * 新增学科只需在 SUBJECTS 里加一条，或走设置页「添加学科」。
+ * 页面与交互逻辑不硬编码任何学科，全部从这里读取。
+ * ========================================================= */
+
+const APP = {
+  version: 1,
+  lsPrefix: 'mra:v1:',
+  dbName: 'mra-images',
+  dbVersion: 1,
+  dbStore: 'images',
+  maxImageSide: 1200,          // 压缩后最长边
+  imageQuality: 0.75,
+  tooFastMs: 2000,             // 停留 < 2s 视为「秒过」，不进平均样本
+  avgSampleSize: 30,           // 平均耗时滚动样本数
+  quotaWarnRatio: 0.8,         // 用量超 80% 提示备份
+  lsImageBudget: 2.5 * 1024 * 1024, // IndexedDB 不可用时，图片兜底存 LocalStorage 的总预算
+  lsImageMaxOne: 400 * 1024,        // 单张图片兜底上限（dataURL 长度），超过直接判为「图片过大」
+  aiBatchLimit: 50,            // 发送批次最多保留条数（超出丢最旧）
+  aiTimeoutMs: 30000,          // AI 请求超时（毫秒）
+  aiMaxStem: 200,              // 打包时题干最多保留的字符数
+  ocrItemTimeoutMs: 30000,     // 单题 OCR 识别超时（毫秒）
+  ocrInitTimeoutMs: 180000,    // 首次加载本地 OCR 模型超时（毫秒，不占单题预算）
+  ocrMaxImageSide: 1600        // 送进 OCR 前把图片最长边限制到这个尺寸（纯本地）
+};
+
+const DEFAULT_SETTINGS = {
+  remindTime: '20:00',
+  dailyGoalMin: 0,             // 每日最低复习数，只用于提醒文案与首页达标标记，不限制上限
+  notifyOn: false,
+  showCardTimer: false,        // 卡片实时计时器默认隐藏
+  ai: {
+    enabled: false,
+    provider: 'none',          // openai | ollama | none
+    baseUrl: '',
+    apiKey: ''
+  },
+  lastRemindDate: '',
+  currentSubjectId: ''
+};
+
+/* ---------------- AI 复盘（用户主动挑题发送给 DeepSeek） ---------------- */
+const DEFAULT_AI_CONFIG = {
+  enabled: false,
+  baseUrl: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  model: 'deepseek-chat'
+};
+
+const AI_SYSTEM_PROMPT = '你是一名学习辅导助手。用户会提供一批错题卡片的纯文本（含学科、题干、错因、分类、复习状态等）。请按题目顺序逐题作答，每题给出：1) 核心考点或易错点（一句话）；2) 更快的思路或更稳的解题步骤；3) 结合给出的错因与复习状态，给一条今天就能执行的改进动作。用“题目 N”对应，中文，简明扼要，不要编造材料里没有的信息。';
+
+/* ---------------- 内置学科（可扩展配置数组） ---------------- */
+const BUILTIN_SUBJECTS = [
+  {
+    id: 'math',
+    name: '数学（微积分）',
+    reviewTemplate: 'mistake',
+    errorReasonOptions: ['概念不清', '计算错误', '审题遗漏', '方法没想到', '公式记错', '步骤不规范', '粗心', '其他']
+  },
+  {
+    id: 'engineering-drawing',
+    name: '工程图学',
+    reviewTemplate: 'mistake',
+    errorReasonOptions: ['空间想象卡住', '投影关系判断错', '作图规范不熟（线型/标注/国标）', '漏看隐藏线/虚线', '尺寸标注逻辑错', '粗心画错位置', '其他']
+  },
+  {
+    id: 'english',
+    name: '英语',
+    reviewTemplate: 'vocabulary',
+    vocabSubTypes: ['word', 'sentence-pattern'],
+    errorReasonOptions: ['单词不认识', '句型没想起来', '搭配用错', '拼写错', '其他']
+  }
+];
+
+/* ---------------- 本地复习建议字典（旧「离线模板复盘」用；AI 页已改为挑题发送，这里仅保留作离线兜底数据） ---------------- */
+const OFFLINE_ADVICE = {
+  '概念不清': '建议回到定义，用自己的话复述一遍，再找 2 道直接考定义的题确认。',
+  '计算错误': '把这题的最后三步单独重算一遍，每一步都写下依据，别跳步。',
+  '审题遗漏': '读题时把条件逐条划线编号，做完回头核对“条件是否全用上”。',
+  '方法没想到': '把“看到什么特征 → 想到什么方法”写成一句口诀，下次先对特征再动笔。',
+  '公式记错': '抄写公式 3 遍并标出每个符号的含义，然后默写一次。',
+  '步骤不规范': '对照标准答案，把自己的步骤按“因为—所以”重写一遍。',
+  '粗心': '在卡背写一句提醒（比如“看符号”），下次动笔前先读一遍。',
+  '空间想象卡住': '先用手边物件或简单草图把空间关系画出来，看图再想象。',
+  '投影关系判断错': '回到“长对正、高平齐、宽相等”逐条核对一次。',
+  '作图规范不熟（线型/标注/国标）': '把这次用错的线型/标注抄成一张对照表，贴在录入时手边。',
+  '漏看隐藏线/虚线': '看图时先找虚线，把每条隐藏线的起止点标出来。',
+  '尺寸标注逻辑错': '按“基准—定位—定形”三层重新排一次标注顺序。',
+  '粗心画错位置': '画之前先用轻线定位，确认位置对再描粗。',
+  '单词不认识': '把单词拆成词根/词缀写一遍，再造一个和自己生活有关的句子。',
+  '句型没想起来': '把句型结构写在卡片正面提示里，先回忆结构再看例句。',
+  '搭配用错': '把这个词的 2 个固定搭配抄下来，各造一句。',
+  '拼写错': '把拼错的字母标出来，默写 3 遍。',
+  '其他': '把这次的卡点用自己的话写下来，下次复习先读这句话。'
+};
+const OFFLINE_ADVICE_FALLBACK = '把这次的卡点写成一句话放在卡背，下次复习先读它，再重做一遍关键步骤。';
+
+/* ---------------- 通用小工具（供模板渲染使用） ---------------- */
+function blk(title, body) {
+  return '<div class="bk"><div class="bk-h">' + title + '</div><div class="bk-b">' + (body || '<span class="muted">—</span>') + '</div></div>';
+}
+
+/* 字段配图：item.fieldImages[field] 存 imageKey，没有就返回空串 */
+function fieldImg(item, field, cls) {
+  const map = item && item.fieldImages;
+  const key = map && map[field];
+  if (!key) return '';
+  return '<img class="q-img q-img-field' + (cls ? ' ' + cls : '') + '" data-image-key="' + key + '" alt="' + field + '配图">';
+}
+
+function nl2br(v) { return v ? esc(v).replace(/\n/g, '<br>') : ''; }
+
+/* =========================================================
+ * 复习模板配置
+ * 每个模板声明：表单字段、卡片正反面、评分按钮、卡片池
+ * 新增学科复用已有模板 → 不用改核心代码
+ * ========================================================= */
+const REVIEW_TEMPLATES = {
+  mistake: {
+    id: 'mistake',
+    label: '错题卡',
+    itemModel: 'MistakeItem',
+    defaultDurationSec: 45,
+    pools: [
+      { key: 'mistake', label: '错题回顾', short: '错题', unit: '道', noun: '错题', defaultDurationSec: 45, test: function (i) { return i.type === 'mistake'; } },
+      { key: 'no-idea', label: '无思路题思路回顾', short: '无思路', unit: '道', noun: '无思路题', defaultDurationSec: 45, test: function (i) { return i.type === 'no-idea'; } }
+    ],
+
+    addForm: function (ctx) {
+      const opts = (ctx.subject.errorReasonOptions || []).slice();
+      return [
+        { name: 'type', label: '类型', type: 'chips', options: [{ value: 'mistake', label: '错题' }, { value: 'no-idea', label: '无思路' }], def: 'mistake' },
+        { name: 'imageKey', label: '题目图片', type: 'image', hint: '拍照或从相册选，自动压缩后只存在本机' },
+        { name: 'stem', label: '题干文字', type: 'textarea', rows: 2, placeholder: '可选：图片看不清时补一句关键词' },
+        { name: 'knowledgePoint', label: '知识点 / 章节', type: 'text', placeholder: '如：定积分·换元法' },
+        { name: 'initErrorReason', label: '初步错因', type: 'chipsInput', options: opts, placeholder: '也可以自己填一个' },
+        { name: 'stuckNote', label: '当时卡点 / 思路笔记', type: 'textarea', rows: 3, placeholder: '卡在哪一步？下次看到什么线索能想起来？', attach: true },
+        { name: 'hint', label: '思路提示（后来补充）', type: 'textarea', rows: 2, placeholder: '无思路题写一句“下一步该干什么”', attach: true, showIf: function (d) { return d.type === 'no-idea'; } },
+        { name: 'answer', label: '答案（可选）', type: 'textarea', rows: 2, attach: true, showIf: function (d) { return d.type !== 'no-idea'; } },
+        { name: 'analysis', label: '解析（可选）', type: 'textarea', rows: 3, attach: true, showIf: function (d) { return d.type !== 'no-idea'; } },
+        { name: 'note', label: '备注（可选）', type: 'textarea', rows: 2, placeholder: '想提醒自己的话；发送给 AI 时会一起带上' }
+      ];
+    },
+
+    ratings: function (item) {
+      if (item.type === 'no-idea') {
+        return [{ v: 'known', t: '有思路了' }, { v: 'unknown', t: '仍没思路' }];
+      }
+      return [{ v: 'known', t: '会了' }, { v: 'fuzzy', t: '模糊' }, { v: 'unknown', t: '不会' }];
+    },
+
+    ratingLabel: function (item, result) {
+      if (item.type === 'no-idea') return result === 'known' ? '有思路了' : '仍没思路';
+      return result === 'known' ? '会了' : (result === 'fuzzy' ? '模糊' : '不会');
+    },
+
+    front: function (item) {
+      const tags = '<div class="face-tags">'
+        + '<span class="tag ' + (item.type === 'no-idea' ? 'tag-warn' : 'tag-brand') + '">' + (item.type === 'no-idea' ? '无思路' : '错题') + '</span>'
+        + (item.knowledgePoint ? '<span class="tag">' + esc(item.knowledgePoint) + '</span>' : '')
+        + '</div>';
+      const img = item.imageKey ? '<img class="q-img" data-image-key="' + item.imageKey + '" alt="题目图片">' : '';
+      const stem = item.stem ? '<div class="q-stem">' + esc(item.stem).replace(/\n/g, '<br>') + '</div>' : '';
+      const empty = (!item.imageKey && !item.stem) ? '<div class="muted">这条记录没有题干，可以到详情页补一句</div>' : '';
+      return tags + img + stem + empty;
+    },
+
+    back: function (item) {
+      if (item.type === 'no-idea') {
+        return '<div class="face-tags"><span class="tag tag-warn">无思路</span>'
+          + (item.knowledgePoint ? '<span class="tag">' + esc(item.knowledgePoint) + '</span>' : '')
+          + '</div>'
+          + blk('当时卡点', nl2br(item.stuckNote) + fieldImg(item, 'stuckNote'))
+          + blk('思路提示', nl2br(item.hint) + fieldImg(item, 'hint'));
+      }
+      return '<div class="face-tags"><span class="tag tag-brand">错题</span>'
+        + (item.knowledgePoint ? '<span class="tag">' + esc(item.knowledgePoint) + '</span>' : '')
+        + '</div>'
+        + blk('当时卡点', nl2br(item.stuckNote) + fieldImg(item, 'stuckNote'))
+        + blk('答案', nl2br(item.answer) + fieldImg(item, 'answer'))
+        + blk('解析', nl2br(item.analysis) + fieldImg(item, 'analysis'));
+    }
+  },
+
+  vocabulary: {
+    id: 'vocabulary',
+    label: '词句卡',
+    itemModel: 'VocabItem',
+    defaultDurationSec: 15,
+    pools: [
+      { key: 'word', label: '单词回顾', short: '单词', unit: '个', noun: '单词', defaultDurationSec: 15, test: function (i) { return i.subType === 'word'; } },
+      { key: 'sentence-pattern', label: '句型回顾', short: '句型', unit: '个', noun: '句型', defaultDurationSec: 30, test: function (i) { return i.subType === 'sentence-pattern'; } }
+    ],
+
+    addForm: function (ctx) {
+      const opts = (ctx.subject.errorReasonOptions || []).slice();
+      const head = [{ name: 'subType', label: '类型', type: 'chips', options: [{ value: 'word', label: '单词' }, { value: 'sentence-pattern', label: '句型' }], def: 'word' }];
+      if (ctx.subType === 'sentence-pattern') {
+        return head.concat([
+          { name: 'front', label: '中文场景提示 / 关键词', type: 'text', placeholder: '如：表达“越……越……”' },
+          { name: 'back', label: '句型结构', type: 'textarea', rows: 2, placeholder: 'The more ..., the more ...' },
+          { name: 'example', label: '教材 / 真题例句', type: 'textarea', rows: 2 },
+          { name: 'mySentence', label: '我的仿写（可稍后再补）', type: 'textarea', rows: 2, placeholder: '自己造一句，复习时还能继续改' },
+          { name: 'initErrorReason', label: '初步错因', type: 'chipsInput', options: opts, placeholder: '也可以自己填一个' },
+          { name: 'note', label: '备注（可选）', type: 'textarea', rows: 2, placeholder: '想提醒自己的话；发送给 AI 时会一起带上' }
+        ]);
+      }
+      return head.concat([
+        { name: 'front', label: '单词', type: 'text', placeholder: '如：derive' },
+        { name: 'phonetic', label: '音标（可选）', type: 'text', placeholder: '/dɪˈraɪv/' },
+        { name: 'back', label: '词性 + 中文释义', type: 'text', placeholder: 'v. 推导；获得' },
+        { name: 'example', label: '例句', type: 'textarea', rows: 2 },
+        { name: 'initErrorReason', label: '初步错因', type: 'chipsInput', options: opts, placeholder: '也可以自己填一个' },
+        { name: 'note', label: '备注（可选）', type: 'textarea', rows: 2, placeholder: '想提醒自己的话；发送给 AI 时会一起带上' }
+      ]);
+    },
+
+    ratings: function (item) {
+      if (item.subType === 'sentence-pattern') {
+        return [{ v: 'known', t: '会用' }, { v: 'fuzzy', t: '模糊' }, { v: 'unknown', t: '不会' }];
+      }
+      return [{ v: 'unknown', t: '不认识' }, { v: 'fuzzy', t: '模糊' }, { v: 'known', t: '认识' }];
+    },
+
+    ratingLabel: function (item, result) {
+      if (item.subType === 'sentence-pattern') {
+        return result === 'known' ? '会用' : (result === 'fuzzy' ? '模糊' : '不会');
+      }
+      return result === 'known' ? '认识' : (result === 'fuzzy' ? '模糊' : '不认识');
+    },
+
+    front: function (item) {
+      const tags = '<div class="face-tags"><span class="tag ' + (item.subType === 'word' ? 'tag-brand' : 'tag-ok') + '">'
+        + (item.subType === 'word' ? '单词' : '句型') + '</span></div>';
+      if (item.subType === 'word') {
+        return tags + '<div class="word-face"><div class="word">' + esc(item.front) + '</div>'
+          + (item.phonetic ? '<div class="phon">' + esc(item.phonetic) + '</div>' : '')
+          + '</div>';
+      }
+      return tags + '<div class="scene-face"><div class="muted small">先回忆这个场景对应的句型结构</div>'
+        + '<div class="scene">' + esc(item.front) + '</div></div>';
+    },
+
+    back: function (item) {
+      if (item.subType === 'word') {
+        return '<div class="face-tags"><span class="tag tag-brand">单词</span></div>'
+          + blk('词性 / 释义', esc(item.back || ''))
+          + blk('例句', item.example ? esc(item.example) : '');
+      }
+      return '<div class="face-tags"><span class="tag tag-ok">句型</span></div>'
+        + blk('句型结构', item.back ? esc(item.back).replace(/\n/g, '<br>') : '')
+        + blk('例句', item.example ? esc(item.example).replace(/\n/g, '<br>') : '');
+    }
+  }
+};
+</script>
+<script>
+'use strict';
+
+/* =========================================================
+ * storage.js —— LocalStorage 元数据读写 / IndexedDB 图片 / 导出导入
+ * LocalStorage 只放：subjects(自定义) / items / logs / settings
+ * 图片放 IndexedDB：mra-images / images / keyPath id
+ * 若环境禁止 IndexedDB（例如 Chrome 直接打开 file://），
+ * 自动降级为 LocalStorage 存 dataURL，并给出明确提示。
+ * ========================================================= */
+
+/* ---------------- 通用工具 ---------------- */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function uid(prefix) {
+  return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+}
+
+/* 图片存储的结构化错误：IMAGE_STORE_UNAVAILABLE / IMAGE_QUOTA_EXCEEDED */
+function imageError(code, message) {
+  const e = new Error(message || code);
+  e.name = code;
+  return e;
+}
+
+/* 本地时区的 "YYYY-MM-DDTHH:mm:ss"，避免 UTC 造成的跨日错位 */
+function nowLocalISO() {
+  const d = new Date();
+  const p = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+    + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function blobToDataUrl(blob) {
+  return new Promise(function (resolve, reject) {
+    const fr = new FileReader();
+    fr.onload = function () { resolve(fr.result); };
+    fr.onerror = function () { reject(fr.error); };
+    fr.readAsDataURL(blob);
+  });
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl).split(',');
+  const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/jpeg';
+  const bin = atob(parts[1] || '');
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+
+/* ---------------- 存储封装 ---------------- */
+const Store = {
+  onError: null,           // app.js 注入的提示函数
+  imageBackend: 'unknown', // idb | local | unknown
+  lastSaveError: null,     // 最近一次元数据写入异常 { name, message, where, at }
+  lastImageError: null,    // 最近一次图片写入异常 { name, message, where, at }
+
+  k: function (name) { return APP.lsPrefix + name; },
+
+  read: function (name, fallback) {
+    try {
+      const raw = localStorage.getItem(this.k(name));
+      if (!raw) return fallback;
+      const v = JSON.parse(raw);
+      return v == null ? fallback : v;
+    } catch (e) {
+      this._fail(e, '读取本地数据');
+      return fallback;
+    }
+  },
+
+  write: function (name, value) {
+    try {
+      localStorage.setItem(this.k(name), JSON.stringify(value));
+      return true;
+    } catch (e) {
+      this._fail(e, '写入本地数据');
+      return false;
+    }
+  },
+
+  writeQuiet: function (name, value) {
+    try {
+      localStorage.setItem(this.k(name), JSON.stringify(value));
+      return true;
+    } catch (e) {
+      this.lastSaveError = {
+        name: (e && e.name) || 'Error',
+        message: (e && e.message) || '',
+        where: 'localStorage:' + name,
+        at: nowLocalISO()
+      };
+      return false;
+    }
+  },
+
+  _fail: function (e, what) {
+    this.lastSaveError = {
+      name: (e && e.name) || 'Error',
+      message: (e && e.message) || '',
+      where: what || 'localStorage',
+      at: nowLocalISO()
+    };
+    const isQuota = e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+    const msg = isQuota
+      ? what + '失败：浏览器本地存储已满。请先导出备份，再删除部分旧记录或旧图片。'
+      : what + '失败：' + (e && e.message ? e.message : '未知错误');
+    if (typeof this.onError === 'function') this.onError(msg);
+    else console.warn(msg, e);
+  },
+
+  /* ---- 设置 ---- */
+  getSettings: function () {
+    const raw = this.read('settings', {});
+    const s = Object.assign({}, DEFAULT_SETTINGS, raw);
+    s.ai = Object.assign({}, DEFAULT_SETTINGS.ai, raw && raw.ai ? raw.ai : {});
+    return s;
+  },
+  saveSettings: function (s) { return this.write('settings', s); },
+
+  /* ---- AI 复盘配置（独立 key：mra:v1:aiConfig） ---- */
+  getAiConfig: function () {
+    let raw = this.read('aiConfig', null);
+    if (!raw || typeof raw !== 'object') {
+      // 一次性迁移：旧 settings.ai 里填过内容的，搬进 aiConfig
+      const legacy = (this.read('settings', {}) || {}).ai || null;
+      raw = {};
+      if (legacy && (legacy.apiKey || legacy.baseUrl || legacy.enabled)) {
+        raw = {
+          enabled: !!legacy.enabled && legacy.provider !== 'none',
+          baseUrl: legacy.baseUrl || '',
+          apiKey: legacy.apiKey || '',
+          model: ''
+        };
+      }
+    }
+    const cfg = Object.assign({}, DEFAULT_AI_CONFIG, raw);
+    cfg.enabled = !!cfg.enabled;
+    cfg.baseUrl = String(cfg.baseUrl || '').trim() || DEFAULT_AI_CONFIG.baseUrl;
+    cfg.apiKey = String(cfg.apiKey || '').trim();
+    cfg.model = String(cfg.model || '').trim() || DEFAULT_AI_CONFIG.model;
+    return cfg;
+  },
+  saveAiConfig: function (cfg) { return this.write('aiConfig', cfg); },
+
+  /* ---- AI 发送批次（只存元数据：id/时间/学科/题目id/状态/错误；不存 prompt 与回复） ---- */
+  getAiBatches: function () {
+    const list = this.read('aiBatches', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveAiBatches: function (list) {
+    const arr = Array.isArray(list) ? list : [];
+    const cap = APP.aiBatchLimit || 50;
+    const kept = arr.length > cap ? arr.slice(arr.length - cap) : arr;
+    return this.write('aiBatches', kept);
+  },
+
+  /* ---- 学科（自定义部分） ---- */
+  getCustomSubjects: function () {
+    const list = this.read('subjects', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveCustomSubjects: function (list) { return this.write('subjects', list); },
+  getSubjects: function () {
+    return BUILTIN_SUBJECTS.concat(this.getCustomSubjects());
+  },
+
+  /* ---- 条目 / 记录 ---- */
+  getItems: function () {
+    const list = this.read('items', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveItems: function (list) { return this.write('items', list); },
+
+  getLogs: function () {
+    const list = this.read('logs', []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveLogs: function (list) { return this.write('logs', list); },
+
+  /* ---- 图片：IndexedDB ---- */
+  _dbPromise: null,
+  openDB: function () {
+    if (this._dbPromise) return this._dbPromise;
+    const self = this;
+    this._dbPromise = new Promise(function (resolve, reject) {
+      if (!('indexedDB' in window) || !window.indexedDB) return reject(new Error('浏览器不支持 IndexedDB'));
+      let req;
+      try {
+        req = window.indexedDB.open(APP.dbName, APP.dbVersion);
+      } catch (e) {
+        return reject(e);
+      }
+      req.onupgradeneeded = function () {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(APP.dbStore)) {
+          db.createObjectStore(APP.dbStore, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = function () { clearTimeout(timer); self.imageBackend = 'idb'; resolve(req.result); };
+      req.onerror = function () { clearTimeout(timer); reject(req.error || new Error('IndexedDB 打开失败')); };
+      req.onblocked = function () { clearTimeout(timer); reject(new Error('IndexedDB 被其他标签页占用')); };
+      // 个别环境（隐私模式 / 被策略拦截）open 既不成功也不报错，超时兜底，避免保存流程卡死
+      const timer = setTimeout(function () {
+        self._dbPromise = null;
+        reject(new Error('IndexedDB 打开超时'));
+      }, 6000);
+    });
+    return this._dbPromise;
+  },
+
+  _imgFail: function (name, message, idbName) {
+    const msg = message || name;
+    const e = imageError(name, msg);
+    this.lastImageError = {
+      name: name,
+      message: msg + (idbName ? '（IndexedDB 原始错误：' + idbName + '）' : ''),
+      where: 'localStorage 兜底',
+      at: nowLocalISO()
+    };
+    return e;
+  },
+
+  putImage: async function (id, blob) {
+    let idbName = '';
+    // ① 首选 IndexedDB
+    try {
+      const db = await this.openDB();
+      await new Promise(function (resolve, reject) {
+        const tx = db.transaction(APP.dbStore, 'readwrite');
+        tx.objectStore(APP.dbStore).put({ id: id, blob: blob, createdAt: new Date().toISOString() });
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+      });
+      this.imageBackend = 'idb';
+      return 'idb';
+    } catch (e) {
+      idbName = (e && e.name) || 'Error';
+      this.lastImageError = {
+        name: idbName,
+        message: (e && e.message) || '',
+        where: 'indexedDB',
+        at: nowLocalISO()
+      };
+    }
+
+    // ② 兜底：把图转 dataURL 写 LocalStorage（mra:v1:image:<id>，容量很小）
+    let dataUrl = '';
+    try {
+      dataUrl = await blobToDataUrl(blob);
+    } catch (e2) {
+      throw this._imgFail('IMAGE_STORE_UNAVAILABLE', '图片转 base64 失败', idbName);
+    }
+    if (dataUrl.length > APP.lsImageMaxOne) {
+      throw this._imgFail('IMAGE_QUOTA_EXCEEDED', '单张图片超过兜底上限（' + Math.round(APP.lsImageMaxOne / 1024) + 'KB）', idbName);
+    }
+    if (this._lsImageBytes() + dataUrl.length > APP.lsImageBudget) {
+      throw this._imgFail('IMAGE_QUOTA_EXCEEDED', '本地兜底空间不足', idbName);
+    }
+    if (!this.writeQuiet('image:' + id, dataUrl)) {
+      throw this._imgFail('IMAGE_QUOTA_EXCEEDED', 'LocalStorage 写入失败（配额已满）', idbName);
+    }
+    this.imageBackend = 'local';
+    return 'local';
+  },
+
+  _lsImageBytes: function () {
+    let total = 0;
+    const prefix = this.k('image:');
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.indexOf(prefix) === 0) {
+        total += (localStorage.getItem(key) || '').length;
+      }
+    }
+    return total;
+  },
+
+  getImage: async function (id) {
+    if (!id) return null;
+    try {
+      const db = await this.openDB();
+      const rec = await new Promise(function (resolve, reject) {
+        const tx = db.transaction(APP.dbStore, 'readonly');
+        const req = tx.objectStore(APP.dbStore).get(id);
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error); };
+      });
+      if (rec && rec.blob) return rec.blob;
+    } catch (e) {
+      /* 继续尝试本地降级存储 */
+    }
+    const dataUrl = this.read('image:' + id, null);
+    if (dataUrl) {
+      try { return dataUrlToBlob(dataUrl); } catch (e) { return null; }
+    }
+    return null;
+  },
+
+  deleteImage: async function (id) {
+    if (!id) return;
+    try {
+      const db = await this.openDB();
+      await new Promise(function (resolve, reject) {
+        const tx = db.transaction(APP.dbStore, 'readwrite');
+        tx.objectStore(APP.dbStore).delete(id);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(this.k('image:' + id)); } catch (e) { /* ignore */ }
+  },
+
+  /* ---- 容量估算 ---- */
+  estimate: async function () {
+    let ratio = 0, note = '', usage = 0, quota = 0;
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const est = await Promise.race([
+          navigator.storage.estimate(),
+          new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 2500); })
+        ]);
+        if (!est) throw new Error('estimate 超时');
+        usage = est.usage || 0;
+        quota = est.quota || 0;
+        if (quota > 0) ratio = usage / quota;
+      } catch (e) { /* ignore */ }
+    }
+    if (!ratio) {
+      const bytes = this._lsImageBytes();
+      ratio = bytes / APP.lsImageBudget;
+      usage = bytes;
+      quota = APP.lsImageBudget;
+      note = this.imageBackend === 'local' ? '当前为降级存储（LocalStorage）' : '';
+    }
+    return { ratio: Math.min(ratio, 1), usage: usage, quota: quota, note: note };
+  },
+
+  /* ---- 导出 / 导入 ---- */
+  exportBundle: async function () {
+    const items = this.getItems();
+    const images = {};
+    const exportKeys = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.imageKey) exportKeys.push(it.imageKey);
+      const fi = it.fieldImages || {};
+      Object.keys(fi).forEach(function (k) { if (fi[k]) exportKeys.push(fi[k]); });
+    }
+    for (let i = 0; i < exportKeys.length; i++) {
+      const key = exportKeys[i];
+      if (!key || images[key]) continue;
+      const blob = await this.getImage(key);
+      if (blob) {
+        try { images[key] = await blobToDataUrl(blob); } catch (e) { /* skip */ }
+      }
+    }
+    const settings = Object.assign({}, this.getSettings());
+    const aiKey = settings.ai && settings.ai.apiKey;
+    if (settings.ai) settings.ai = Object.assign({}, settings.ai, { apiKey: '' }); // 备份文件不写 Key
+    const aiCfg = Object.assign({}, this.getAiConfig(), { apiKey: '' }); // AI 配置同样剔除 Key
+    const hadAiKey = !!(aiKey || this.getAiConfig().apiKey);
+    return {
+      app: 'mistake-review-assistant',
+      version: APP.version,
+      exportedAt: new Date().toISOString(),
+      subjects: { custom: this.getCustomSubjects() },
+      items: items,
+      logs: this.getLogs(),
+      settings: settings,
+      aiConfig: aiCfg,
+      aiBatches: this.getAiBatches(),
+      images: images,
+      meta: { apiKeyStripped: hadAiKey }
+    };
+  },
+
+  importBundle: async function (bundle) {
+    if (!bundle || !Array.isArray(bundle.items) || !Array.isArray(bundle.logs)) {
+      throw new Error('文件格式不对：缺少 items / logs');
+    }
+    const imgs = bundle.images && typeof bundle.images === 'object' ? bundle.images : {};
+    const keys = Object.keys(imgs);
+    let imgFail = 0;
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        await this.putImage(keys[i], dataUrlToBlob(imgs[keys[i]]));
+      } catch (e) {
+        imgFail++;
+      }
+    }
+    const custom = bundle.subjects && Array.isArray(bundle.subjects.custom) ? bundle.subjects.custom : [];
+    if (!this.write('subjects', custom)) throw new Error('自定义学科写入失败');
+    const importedItems = bundle.items.map(function (it) {
+      if (it && typeof it === 'object') {
+        if (typeof it.ocrStem !== 'string') { /* 旧备份没有此字段，保持缺省 */ }
+        if (typeof it.ocrAt !== 'string') { /* 同上 */ }
+      }
+      return it;
+    });
+    if (!this.saveItems(importedItems)) throw new Error('条目写入失败');
+    if (!this.saveLogs(bundle.logs)) throw new Error('记录写入失败');
+    if (bundle.settings) {
+      const s = Object.assign({}, DEFAULT_SETTINGS, bundle.settings);
+      s.ai = Object.assign({}, DEFAULT_SETTINGS.ai, bundle.settings.ai || {});
+      s.ai.apiKey = ''; // 备份不含 Key，导入后需重新填
+      this.saveSettings(s);
+    }
+    if (bundle.aiConfig && typeof bundle.aiConfig === 'object') {
+      const c = Object.assign({}, DEFAULT_AI_CONFIG, bundle.aiConfig, { apiKey: '' }); // 备份不含 Key
+      this.write('aiConfig', c);
+    }
+    if (Array.isArray(bundle.aiBatches)) this.write('aiBatches', bundle.aiBatches.slice(-(APP.aiBatchLimit || 50)));
+    return { items: bundle.items.length, logs: bundle.logs.length, images: keys.length - imgFail, imgFail: imgFail };
+  },
+
+  /* ---- 清空（仅用于测试/重置，界面上有二次确认） ---- */
+  wipe: async function () {
+    ['items', 'logs', 'settings', 'subjects', 'aiConfig', 'aiBatches'].forEach(function (n) {
+      try { localStorage.removeItem(APP.lsPrefix + n); } catch (e) { /* ignore */ }
+    });
+    const prefix = APP.lsPrefix + 'image:';
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.indexOf(prefix) === 0) keys.push(key);
+    }
+    keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } });
+    try {
+      const db = await this.openDB();
+      await new Promise(function (resolve) {
+        const tx = db.transaction(APP.dbStore, 'readwrite');
+        tx.objectStore(APP.dbStore).clear();
+        tx.oncomplete = resolve;
+        tx.onerror = resolve;
+      });
+    } catch (e) { /* ignore */ }
+  }
+};
+</script>
+<script>
+'use strict';
+
+/* =========================================================
+ * review.js —— 复习调度规则（纯函数，不碰 DOM）
+ * 全部日期按自然日计算，字段格式 YYYY-MM-DD，不含小时
+ * ========================================================= */
+
+const Review = {
+  /* ---- 日期工具 ---- */
+  dateStr: function (d) {
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  },
+  today: function () { return this.dateStr(new Date()); },
+  addDays: function (s, n) {
+    const parts = String(s || this.today()).split('-').map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    dt.setDate(dt.getDate() + n);
+    return this.dateStr(dt);
+  },
+  /* ---- 条目归属 ---- */
+  itemTypeOf: function (item) {
+    if (!item) return '';
+    return item.template === 'mistake' ? item.type : item.subType;
+  },
+
+  /* ---- 是否到期 ---- */
+  isDue: function (item, todayStr) {
+    const t = todayStr || this.today();
+    if (!item) return false;
+    if (item.status === 'archived') return false;
+    if (!item.nextReviewAt) return true;
+    return item.nextReviewAt <= t;
+  },
+
+  /* ---- 评分后的调度 ----
+   * 不会 / 仍没思路 / 不认识  -> 次日 00:00
+   * 模糊                    -> 后天 00:00
+   * 会了 / 有思路了 / 认识   -> 7 天后 00:00，连续 2 次自动归档
+   */
+  schedule: function (item, result, todayStr) {
+    const t = todayStr || this.today();
+    if (result === 'known') {
+      const streak = (item.streak || 0) + 1;
+      return {
+        nextReviewAt: this.addDays(t, 7),
+        streak: streak,
+        status: streak >= 2 ? 'archived' : 'active',
+        lastReviewedAt: t
+      };
+    }
+    if (result === 'fuzzy') {
+      return { nextReviewAt: this.addDays(t, 2), streak: 0, status: 'active', lastReviewedAt: t };
+    }
+    return { nextReviewAt: this.addDays(t, 1), streak: 0, status: 'active', lastReviewedAt: t };
+  },
+
+  /* ---- 平均耗时（最近 30 次滚动平均，排除秒过） ---- */
+  avgDwellMs: function (itemType, logs) {
+    const samples = [];
+    for (let i = logs.length - 1; i >= 0 && samples.length < APP.avgSampleSize; i--) {
+      const l = logs[i];
+      if (l.itemType === itemType && l.dwellMs > 0 && !l.tooFast) samples.push(l.dwellMs);
+    }
+    if (!samples.length) {
+      const pool = Review._poolDefaults[itemType];
+      return (pool || 45) * 1000;
+    }
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i];
+    return sum / samples.length;
+  },
+  _poolDefaults: { mistake: 45, 'no-idea': 45, word: 15, 'sentence-pattern': 30 },
+
+  /* ---- 错因排行 ---- */
+  errorRanking: function (logs, limit) {
+    const map = new Map();
+    logs.forEach(function (l) {
+      const r = (l.errorReason || '').trim();
+      if (!r) return;
+      map.set(r, (map.get(r) || 0) + 1);
+    });
+    const arr = Array.from(map.entries()).map(function (e) { return { reason: e[0], count: e[1] }; });
+    arr.sort(function (a, b) { return b.count - a.count; });
+    return arr.slice(0, limit || 5);
+  },
+
+  /* ---- 时间区间摘要 ---- */
+  summary: function (items, logs, from, to) {
+    const itemMap = new Map();
+    items.forEach(function (i) { itemMap.set(i.id, i); });
+
+    const created = items.filter(function (i) {
+      const d = String(i.createdAt || '').slice(0, 10);
+      return d >= from && d <= to;
+    });
+    const reviewed = logs.filter(function (l) { return l.date >= from && l.date <= to; });
+
+    const kp = new Set();
+    created.forEach(function (i) { if (i.knowledgePoint) kp.add(i.knowledgePoint); });
+    reviewed.forEach(function (l) {
+      const it = itemMap.get(l.itemId);
+      if (it && it.knowledgePoint) kp.add(it.knowledgePoint);
+    });
+
+    return {
+      createdCount: created.length,
+      mistakeCount: created.filter(function (i) { return i.template === 'mistake' && i.type === 'mistake'; }).length,
+      noIdeaCount: created.filter(function (i) { return i.template === 'mistake' && i.type === 'no-idea'; }).length,
+      wordCount: created.filter(function (i) { return i.template === 'vocabulary' && i.subType === 'word'; }).length,
+      sentenceCount: created.filter(function (i) { return i.template === 'vocabulary' && i.subType === 'sentence-pattern'; }).length,
+      reviewedCount: reviewed.length,
+      reviewedItemCount: new Set(reviewed.map(function (l) { return l.itemId; })).size,
+      knowledgePoints: Array.from(kp).slice(0, 10),
+      errorRanking: this.errorRanking(reviewed, 3),
+      avgDwellMs: this._avgFrom(reviewed),
+      fastCount: reviewed.filter(function (l) { return l.tooFast; }).length
+    };
+  },
+
+  _avgFrom: function (logs) {
+    const s = logs.filter(function (l) { return l.dwellMs > 0 && !l.tooFast; });
+    if (!s.length) return 0;
+    let sum = 0;
+    s.forEach(function (l) { sum += l.dwellMs; });
+    return sum / s.length;
+  },
+
+  /* ---- 完成率：近 N 天到期池被清理的比例 ---- */
+  completionRate: function (items, logs, days) {
+    const t = this.today();
+    const from = this.addDays(t, -(days - 1));
+    const pool = items.filter(function (i) { return i.status !== 'archived' && i.nextReviewAt && i.nextReviewAt <= t; });
+    const reviewedIds = new Set(
+      logs.filter(function (l) { return l.date >= from && l.date <= t; }).map(function (l) { return l.itemId; })
+    );
+    const done = pool.filter(function (i) { return reviewedIds.has(i.id); }).length;
+    const rate = pool.length ? done / pool.length : (reviewedIds.size ? 1 : 0);
+    return { pool: pool.length, done: done, rate: Math.max(0, Math.min(1, rate)) };
+  },
+
+  /* ---- 时长格式化 ---- */
+  fmtSeconds: function (sec) {
+    if (!sec || sec < 30) return '不到 1 分钟';
+    const min = Math.round(sec / 60);
+    if (min < 60) return '约 ' + min + ' 分钟';
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return '约 ' + h + ' 小时' + (m ? ' ' + m + ' 分钟' : '');
+  }
+};
+</script>
+<script>
+'use strict';
+
+/* =========================================================
+ * app.js —— 路由、页面渲染、交互
+ * 页面结构：首页 / 录入 / 复习中心 / 卡片复习 / 详情 / 概览 / 设置 / AI 复盘
+ * ========================================================= */
+
+/* ---------------- 全局状态 ---------------- */
+const S = {
+  subjects: [],
+  items: [],
+  logs: [],
+  settings: null,
+  subjectId: '',
+  route: { name: 'home', params: {} },
+  form: null,      // 录入表单状态
+  card: null,      // 本次复习会话
+  banner: '',      // 站内提醒文案
+  ai: null         // AI 复盘页会话态（不落盘，离开页面即清空）
+};
+
+const IMG_CACHE = new Map();
+let IMG_DISABLED = false;   // IndexedDB 是否不可用（不可用时仍会尝试 LocalStorage 兜底）
+let ENV_NOTICE = '';        // 顶部常驻提示文案
+let DIAG_TEXT = '';         // 存储诊断的纯文本
+
+const ICONS = {
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>',
+  add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  review: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></svg>',
+  overview: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 20V11M10 20V5M15 20v-6M20 20V9"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="1.7" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="8" cy="17" r="1.7" fill="currentColor" stroke="none"/></svg>'
+};
+
+/* ---------------- 小工具 ---------------- */
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+function getSubject(id) {
+  return S.subjects.filter(function (s) { return s.id === id; })[0] || null;
+}
+function currentSubject() { return getSubject(S.subjectId) || S.subjects[0]; }
+function shortName(name) {
+  return String(name || '').replace(/（[^）]*）/g, '').replace(/\([^)]*\)/g, '').trim() || String(name || '');
+}
+function templateOf(subject) { return REVIEW_TEMPLATES[subject.reviewTemplate] || REVIEW_TEMPLATES.mistake; }
+
+function getPool(subject, key) {
+  const tpl = templateOf(subject);
+  const found = tpl.pools.filter(function (p) { return p.key === key; })[0];
+  return found || tpl.pools[0];
+}
+function poolItems(subjectId, poolKey) {
+  const subject = getSubject(subjectId);
+  if (!subject) return [];
+  const pool = getPool(subject, poolKey);
+  if (!pool) return [];
+  return S.items.filter(function (i) {
+    return i.subjectId === subjectId && i.template === subject.reviewTemplate && (!pool.test || pool.test(i));
+  });
+}
+function dueItemsOf(subjectId, poolKey) {
+  const t = Review.today();
+  return poolItems(subjectId, poolKey)
+    .filter(function (i) { return Review.isDue(i, t); })
+    .sort(function (a, b) {
+      const x = a.nextReviewAt || '';
+      const y = b.nextReviewAt || '';
+      if (x !== y) return x < y ? -1 : 1;
+      return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+    });
+}
+function dueCountOf(subjectId) {
+  const t = Review.today();
+  return S.items.filter(function (i) { return i.subjectId === subjectId && Review.isDue(i, t); }).length;
+}
+/* 注意：必须把写入结果 return 出来，否则调用方永远拿到 undefined，
+   会误判为「保存失败」——这正是 file:// 下「文字存进去了却弹存储已满」的根因 */
+function saveItems() { return Store.saveItems(S.items); }
+function saveLogs() { return Store.saveLogs(S.logs); }
+
+function toast(msg, ms) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(function () { el.classList.remove('on'); }, ms || 2200);
+}
+
+function fmtDate(s) {
+  if (!s) return '—';
+  const p = s.split('-');
+  return p.length === 3 ? (Number(p[1]) + '/' + Number(p[2])) : s;
+}
+function fmtSecShort(ms) {
+  if (!ms) return '0s';
+  return (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + 's';
+}
+
+/* ---------------- 环境探测与顶部提示 ---------------- */
+function renderEnvNotice() {
+  const el = document.getElementById('env-notice');
+  if (!el) return;
+  if (!ENV_NOTICE) { el.className = 'env-slot'; el.innerHTML = ''; return; }
+  el.className = 'env-slot on';
+  el.innerHTML = '<div class="env-bar">' + esc(ENV_NOTICE) + '</div>';
+}
+
+function degradeImageStore() {
+  IMG_DISABLED = true;
+  ENV_NOTICE = '当前环境无法使用 IndexedDB，图片会存进容量很小的备用空间，建议用 https 地址打开';
+  renderEnvNotice();
+}
+
+async function probeImageStore() {
+  try {
+    const db = await Store.openDB();
+    const store = db.transaction(APP.dbStore, 'readonly').objectStore(APP.dbStore);
+    if (!store) throw new Error('no store');
+    IMG_DISABLED = false;
+    ENV_NOTICE = '';
+  } catch (e) {
+    degradeImageStore();
+  }
+  renderEnvNotice();
+}
+
+/* ---------------- 启动 ---------------- */
+function boot() {
+  S.settings = Store.getSettings();
+  S.subjects = Store.getSubjects();
+  S.items = Store.getItems();
+  S.logs = Store.getLogs().sort(function (a, b) {
+    return (a.reviewedAt || '') < (b.reviewedAt || '') ? -1 : 1;
+  });
+  S.subjectId = S.settings.currentSubjectId || (S.subjects[0] ? S.subjects[0].id : '');
+  if (!getSubject(S.subjectId) && S.subjects[0]) S.subjectId = S.subjects[0].id;
+
+  Store.onError = function (msg) { toast(msg, 5000); };
+
+  window.addEventListener('hashchange', onRoute);
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', onChange);
+  document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && S.ai && S.ai.confirm && !S.ai.confirm.closed) {
+      e.preventDefault();
+      aiConfirmCancel(S.ai);
+    }
+  });
+  document.addEventListener('toggle', function (e) {
+    const t = e.target;
+    if (!t || !S.ai || !t.dataset || !t.dataset.aiDd) return;
+    if (t.dataset.aiDd === 'cfg') S.ai.cfgOpen = !!t.open;
+    else if (t.dataset.aiDd === 'preview') S.ai.previewOpen = !!t.open;
+    else if (t.dataset.aiDd === 'hist') S.ai.histOpen = !!t.open;
+  }, true);
+
+  setInterval(tickCardTimer, 200);
+  setInterval(checkReminder, 30000);
+
+  if (!location.hash) location.hash = '#/home';
+  onRoute();
+  checkReminder();
+  checkQuota();
+  probeImageStore().then(function () {
+    if (S.route.name === 'add') render();
+  });
+}
+
+/* ---------------- 路由 ---------------- */
+function parseHash() {
+  const raw = (location.hash || '#/home').replace(/^#/, '') || '/home';
+  const qi = raw.indexOf('?');
+  const pathPart = (qi >= 0 ? raw.slice(0, qi) : raw).replace(/^\//, '');
+  const params = {};
+  if (qi >= 0) {
+    raw.slice(qi + 1).split('&').forEach(function (pair) {
+      if (!pair) return;
+      const i = pair.indexOf('=');
+      const k = i >= 0 ? pair.slice(0, i) : pair;
+      const v = i >= 0 ? pair.slice(i + 1) : '';
+      try { params[decodeURIComponent(k)] = decodeURIComponent(v); } catch (e) { params[k] = v; }
+    });
+  }
+  return { name: pathPart || 'home', params: params };
+}
+
+function onRoute() {
+  const prev = S.route;
+  const next = parseHash();
+
+  if (next.name !== 'cards' && S.card) S.card = null;          // 离开卡片页即结束本次会话
+  if (next.name === 'add' && prev.name !== 'add') S.form = null; // 重新进入录入页时清空草稿
+  if (next.name !== 'ai' && S.ai) {
+    const st = S.ai;
+    if (st.confirm) aiConfirmClose(st, { action: 'cancel' });
+    if (st.sending || st.confirm) {
+      st.leaving = true;
+      if (st.abort) { try { st.abort.abort(); } catch (e) { /* ignore */ } }
+    }
+    S.ai = null;
+  }
+
+  S.route = next;
+  render();
+  checkReminder();
+}
+
+function nav(to) {
+  if (location.hash === to) render();
+  else location.hash = to;
+}
+
+/* ---------------- 渲染 ---------------- */
+function render() {
+  const r = S.route;
+  const p = r.params;
+  let html = '';
+  switch (r.name) {
+    case 'add': html = pageAdd(p); break;
+    case 'review-center': html = pageReviewCenter(p); break;
+    case 'cards': html = pageCards(p); break;
+    case 'detail': html = pageDetail(p); break;
+    case 'overview': html = pageOverview(); break;
+    case 'settings': html = pageSettings(); break;
+    case 'ai': html = pageAI(); break;
+    case 'home':
+    default: html = pageHome(); break;
+  }
+  const view = document.getElementById('view');
+  view.className = 'view' + (r.name === 'cards' ? ' view-cards' : '');
+  view.innerHTML = html;
+  renderTabbar();
+  renderBanner();
+  hydrateImages(view);
+}
+
+function renderTabbar() {
+  const tabs = [
+    { key: 'home', label: '首页', to: '#/home' },
+    { key: 'add', label: '录入', to: '#/add' },
+    { key: 'review', label: '复习', to: '#/review-center' },
+    { key: 'overview', label: '概览', to: '#/overview' },
+    { key: 'settings', label: '设置', to: '#/settings' }
+  ];
+  const map = { 'review-center': 'review', cards: 'review', detail: 'home', ai: 'settings' };
+  const active = map[S.route.name] || S.route.name;
+  const bar = document.getElementById('tabbar');
+  bar.innerHTML = tabs.map(function (t) {
+    return '<button class="tab' + (t.key === active ? ' on' : '') + '" data-act="nav" data-to="' + t.to + '">'
+      + '<span class="tab-i">' + ICONS[t.key] + '</span><span class="tab-t">' + t.label + '</span></button>';
+  }).join('');
+  // 用真实高度校准底部留白，避免固定按钮条与 Tab 之间露缝
+  const h = bar.offsetHeight;
+  if (h > 0) document.documentElement.style.setProperty('--tabh', h + 'px');
+}
+
+async function hydrateImages(root) {
+  const nodes = $$('img[data-image-key]', root);
+  for (let i = 0; i < nodes.length; i++) {
+    const img = nodes[i];
+    const key = img.dataset.imageKey;
+    if (!key) continue;
+    if (IMG_CACHE.has(key)) { img.src = IMG_CACHE.get(key); continue; }
+    try {
+      const blob = await Store.getImage(key);
+      if (!blob) {
+        const d = document.createElement('div');
+        d.className = 'img-missing';
+        d.textContent = '图片读取失败（可能被浏览器清理过存储）';
+        img.replaceWith(d);
+        continue;
+      }
+      const url = URL.createObjectURL(blob);
+      IMG_CACHE.set(key, url);
+      img.src = url;
+    } catch (e) {
+      /* 忽略 */
+    }
+  }
+}
+
+/* ---------------- 学科切换条 ---------------- */
+function subjectChips() {
+  const chips = S.subjects.map(function (s) {
+    return '<button class="chip' + (s.id === S.subjectId ? ' is-on' : '') + '" data-act="switch-subject" data-id="' + s.id + '">'
+      + esc(shortName(s.name)) + '</button>';
+  }).join('');
+  return '<div class="subj-bar"><div class="chips scroll-x">' + chips
+    + '<button class="chip chip-add" data-act="nav" data-to="#/settings">＋ 学科</button></div></div>';
+}
+
+/* =========================================================
+ * 首页
+ * ========================================================= */
+function pageHome() {
+  const t = Review.today();
+  const daySum = Review.summary(S.items, S.logs, t, t);
+  const weekSum = Review.summary(S.items, S.logs, Review.addDays(t, -6), t);
+  const todayReviewed = S.logs.filter(function (l) { return l.date === t; }).length;
+  const goal = Number(S.settings.dailyGoalMin) || 0;
+  const totalDue = S.items.filter(function (i) { return Review.isDue(i, t); }).length;
+
+  const rows = S.subjects.map(function (s) {
+    const n = dueCountOf(s.id);
+    return '<button class="row" data-act="nav" data-to="#/review-center" data-subject="' + s.id + '">'
+      + '<span class="row-main"><b>' + esc(shortName(s.name)) + '</b>'
+      + '<span class="row-sub">' + esc(dueBreakdownText(s)) + '</span></span>'
+      + '<span class="pill ' + (n ? 'pill-hot' : 'pill-ok') + '">' + (n ? n + ' 项' : '已清空') + '</span></button>';
+  }).join('');
+
+  return ''
+    + '<header class="topbar">'
+    + '<div class="topbar-title">错题回顾助手</div>'
+    + '<button class="btn btn-mini" data-act="nav" data-to="#/overview">概览</button>'
+    + '</header>'
+    + subjectChips()
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>今日待复习</h2><span class="muted">共 ' + totalDue + ' 项'
+    + (goal > 0 ? ' · ' + (todayReviewed >= goal ? '已达标 ✓' : '目标 ' + goal + ' 张') : '') + '</span></div>'
+    + '<div class="card stack-d">' + rows + '</div>'
+    + '</section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>今日摘要</h2><span class="muted">' + t + '</span></div>'
+    + summaryBlock(daySum, todayReviewed)
+    + '</section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>本周摘要</h2><span class="muted">' + Review.addDays(t, -6) + ' 起</span></div>'
+    + summaryBlock(weekSum)
+    + '</section>'
+    + '<section class="section">'
+    + '<div class="btn-row">'
+    + '<button class="btn btn-primary" data-act="nav" data-to="#/add">＋ 快速录入</button>'
+    + '<button class="btn btn-ghost" data-act="export">导出备份</button>'
+    + '<button class="btn btn-ghost" data-act="import">导入</button>'
+    + '</div>'
+    + '<p class="hint">数据只存在这台设备的浏览器里。换设备或清缓存前，先导出 JSON 备份。</p>'
+    + '</section>';
+}
+
+function dueBreakdownText(subject) {
+  const due = S.items.filter(function (i) { return i.subjectId === subject.id && Review.isDue(i, Review.today()); });
+  if (!due.length) return '没有到期的卡片';
+  const tpl = templateOf(subject);
+  const parts = [];
+  tpl.pools.forEach(function (p) {
+    const n = due.filter(function (i) { return !p.test || p.test(i); }).length;
+    if (n) parts.push(n + ' ' + p.unit + p.noun);
+  });
+  return parts.join(' · ');
+}
+
+function summaryBlock(sum, todayReviewed) {
+  const kp = sum.knowledgePoints.length
+    ? '<div class="kv kv-top"><span class="kv-k">涉及知识点</span><div class="tag-wrap">'
+      + sum.knowledgePoints.map(function (k) { return '<span class="tag">' + esc(k) + '</span>'; }).join('') + '</div></div>'
+    : '';
+  const er = sum.errorRanking.length
+    ? '<div class="kv kv-top"><span class="kv-k">错因排行</span><div class="tag-wrap">'
+      + sum.errorRanking.map(function (r) { return '<span class="tag tag-warn">' + esc(r.reason) + ' ×' + r.count + '</span>'; }).join('') + '</div></div>'
+    : '';
+  return '<div class="card sum">'
+    + '<div class="sum-grid">'
+    + '<div><b>' + sum.createdCount + '</b><span>新录入</span></div>'
+    + '<div><b>' + (todayReviewed != null ? todayReviewed : sum.reviewedCount) + '</b><span>复习次数</span></div>'
+    + '<div><b>' + sum.noIdeaCount + '</b><span>其中无思路</span></div>'
+    + '</div>'
+    + '<div class="kv"><span class="kv-k">录入构成</span><div class="tag-wrap">'
+    + '<span class="tag">错题 ' + sum.mistakeCount + '</span>'
+    + '<span class="tag">无思路 ' + sum.noIdeaCount + '</span>'
+    + '<span class="tag">单词 ' + sum.wordCount + '</span>'
+    + '<span class="tag">句型 ' + sum.sentenceCount + '</span>'
+    + '</div></div>'
+    + kp + er
+    + '</div>';
+}
+
+/* =========================================================
+ * 录入 / 编辑
+ * ========================================================= */
+function initForm(subject, editId) {
+  const item = editId ? S.items.filter(function (i) { return i.id === editId; })[0] : null;
+  const data = item ? Object.assign({}, item) : {};
+  if (!item) {
+    if (subject.reviewTemplate === 'mistake') data.type = 'mistake';
+    else data.subType = 'word';
+  }
+  if (!data.fieldImages || typeof data.fieldImages !== 'object') data.fieldImages = {};
+  S.form = {
+    subjectId: subject.id,
+    template: subject.reviewTemplate,
+    editId: editId || null,
+    data: data,
+    imageBlob: null,
+    imageRemoved: false,
+    previewUrl: '',
+    fieldBlobs: {},        // 字段 -> 新选的 Blob
+    fieldPreviews: {},     // 字段 -> 预览 objectURL
+    fieldRemoved: {},      // 字段 -> true（本次移除了配图）
+    fieldRemovedKeys: {}   // 字段 -> 待删除的旧 imageKey
+  };
+}
+
+function pageAdd(params) {
+  let subject = currentSubject();
+  const editId = params.edit || null;
+  if (editId) {
+    const editing = S.items.filter(function (i) { return i.id === editId; })[0];
+    const owner = editing ? getSubject(editing.subjectId) : null;
+    if (owner) subject = owner;
+  }
+  if (!subject) return '<div class="section"><div class="card">还没有学科，先去设置页添加。</div></div>';
+  if (subject.id !== S.subjectId) {
+    S.subjectId = subject.id;
+    S.settings.currentSubjectId = subject.id;
+    Store.saveSettings(S.settings);
+  }
+  if (!S.form || S.form.subjectId !== subject.id || S.form.editId !== editId) initForm(subject, editId);
+  const tpl = templateOf(subject);
+  return ''
+    + '<header class="topbar">'
+    + '<button class="btn btn-mini" data-act="back">‹ 返回</button>'
+    + '<div class="topbar-title">' + (editId ? '编辑' : '录入') + ' · ' + esc(shortName(subject.name)) + '</div>'
+    + '<span class="topbar-note">' + esc(tpl.label) + '</span>'
+    + '</header>'
+    + subjectChips()
+    + '<form class="form" id="add-form" onsubmit="return false">'
+    + '<div id="add-fields">' + addFieldsHTML() + '</div>'
+    + '<div class="save-bar"><button type="button" class="btn btn-primary btn-lg" data-act="save-item">保存</button></div>'
+    + '</form>';
+}
+
+function addFieldsHTML() {
+  const f = S.form;
+  const subject = getSubject(f.subjectId) || currentSubject();
+  const tpl = templateOf(subject);
+  const ctx = { subject: subject, subType: f.data.subType, type: f.data.type };
+  const fields = tpl.addForm(ctx);
+  return fields.map(function (fl) {
+    const hidden = (typeof fl.showIf === 'function' && !fl.showIf(f.data)) ? ' hidden' : '';
+    return '<div class="field' + hidden + '" data-wrap="' + fl.name + '">' + fieldHTML(fl) + '</div>';
+  }).join('');
+}
+
+function fieldHTML(fl) {
+  const val = S.form.data[fl.name] == null ? '' : S.form.data[fl.name];
+  const label = '<label class="flabel">' + esc(fl.label) + '</label>';
+  if (fl.type === 'chips') {
+    const opts = fl.options.map(function (o) {
+      return '<button type="button" class="chip' + (String(val) === o.value ? ' is-on' : '') + '"'
+        + ' data-act="chip" data-field="' + fl.name + '" data-value="' + o.value + '">' + esc(o.label) + '</button>';
+    }).join('');
+    return label + '<div class="chips">' + opts + '</div>';
+  }
+  if (fl.type === 'chipsInput') {
+    const opts = (fl.options || []).map(function (o) {
+      return '<button type="button" class="chip' + (val === o ? ' is-on' : '') + '"'
+        + ' data-act="chip" data-field="' + fl.name + '" data-value="' + esc(o) + '">' + esc(o) + '</button>';
+    }).join('');
+    return label + '<div class="chips">' + opts + '</div>'
+      + '<input class="input" data-field="' + fl.name + '" value="' + esc(val) + '" placeholder="' + esc(fl.placeholder || '也可以自己填一个') + '">';
+  }
+  if (fl.type === 'text') {
+    return label + '<input class="input" data-field="' + fl.name + '" value="' + esc(val) + '" placeholder="' + esc(fl.placeholder || '') + '">';
+  }
+  if (fl.type === 'textarea') {
+    return label + '<textarea class="input textarea" rows="' + (fl.rows || 3) + '" data-field="' + fl.name + '" placeholder="' + esc(fl.placeholder || '') + '">' + esc(val) + '</textarea>'
+      + (fl.attach ? fieldAttachHTML(fl) : '');
+  }
+  if (fl.type === 'image') {
+    return label + imageFieldHTML(fl);
+  }
+  return '';
+}
+
+function imageFieldHTML(fl) {
+  const f = S.form;
+  let preview = '';
+  if (f.previewUrl) preview = '<img class="preview" src="' + f.previewUrl + '" alt="预览">';
+  else if (f.data.imageKey) preview = '<img class="preview" data-image-key="' + f.data.imageKey + '" alt="题目图片">';
+  else preview = '<div class="img-drop">还没有选图</div>';
+  return '<div class="img-field">' + preview
+    + '<div class="btn-row">'
+    + '<label class="btn btn-ghost file-btn">拍照 / 选图<input type="file" id="img-input" accept="image/*" hidden></label>'
+    + ((f.previewUrl || f.data.imageKey) ? '<button type="button" class="btn btn-ghost" data-act="remove-image">移除图片</button>' : '')
+    + '</div>'
+    + (fl.hint ? '<div class="hint">' + esc(fl.hint) + '</div>' : '')
+    + (IMG_DISABLED ? '<div class="hint warn-text">当前环境无法使用 IndexedDB，图片会存进容量很小的备用空间（约 2.5MB），大图多半存不进去；建议用 https 地址打开。</div>' : '')
+    + '</div>';
+}
+
+/* 字段配图控件：缩略图 + 选图 / 换图 / 移除 */
+function fieldAttachHTML(fl) {
+  const f = S.form;
+  const field = fl.name;
+  const key = f.data.fieldImages ? f.data.fieldImages[field] : '';
+  const preview = f.fieldPreviews[field];
+  const showKey = key && !f.fieldRemoved[field] ? key : '';
+  let thumb = '<div class="thumb thumb-empty">无配图</div>';
+  if (preview) thumb = '<img class="thumb" src="' + preview + '" alt="配图预览">';
+  else if (showKey) thumb = '<img class="thumb" data-image-key="' + showKey + '" alt="配图">';
+  const has = !!(preview || showKey);
+  return '<div class="field-attach">'
+    + thumb
+    + '<div class="attach-actions">'
+    + '<label class="mini-btn">' + (has ? '换图' : '＋配图')
+    + '<input type="file" accept="image/*" data-field-img="' + field + '" hidden></label>'
+    + (has ? '<button type="button" class="mini-btn danger" data-act="remove-field-image" data-field="' + field + '">移除</button>' : '')
+    + '</div></div>';
+}
+
+async function handleFieldImagePick(field, file) {
+  if (!file || !S.form) return;
+  if (!/^image\//.test(file.type)) { toast('请选择图片文件'); return; }
+  try {
+    const blob = await compressImage(file);
+    S.form.fieldBlobs[field] = blob;
+    delete S.form.fieldRemoved[field];
+    if (S.form.fieldPreviews[field]) URL.revokeObjectURL(S.form.fieldPreviews[field]);
+    S.form.fieldPreviews[field] = URL.createObjectURL(blob);
+    rerenderFields();
+    toast('配图已就绪 ' + Math.round(blob.size / 1024) + 'KB');
+  } catch (e) {
+    toast('配图处理失败：' + (e.message || '未知错误'), 4000);
+  }
+}
+
+function removeFieldImage(field) {
+  const f = S.form;
+  if (!f) return;
+  const old = f.data.fieldImages ? f.data.fieldImages[field] : '';
+  if (old) f.fieldRemovedKeys[field] = old;
+  delete f.fieldBlobs[field];
+  if (f.fieldPreviews[field]) { URL.revokeObjectURL(f.fieldPreviews[field]); delete f.fieldPreviews[field]; }
+  f.fieldRemoved[field] = true;
+  if (f.data.fieldImages) delete f.data.fieldImages[field];
+  rerenderFields();
+}
+
+function rerenderFields() {
+  const box = document.getElementById('add-fields');
+  if (box) box.innerHTML = addFieldsHTML();
+  hydrateImages(document.getElementById('view'));
+}
+
+async function handleImagePick(file) {
+  if (!file || !S.form) return;
+  if (!/^image\//.test(file.type)) { toast('请选择图片文件'); return; }
+  toast('正在压缩…', 900);
+  try {
+    const blob = await compressImage(file);
+    S.form.imageBlob = blob;
+    S.form.imageRemoved = false;
+    if (S.form.previewUrl) URL.revokeObjectURL(S.form.previewUrl);
+    S.form.previewUrl = URL.createObjectURL(blob);
+    rerenderFields();
+    toast('图片已压缩 ' + Math.round(blob.size / 1024) + 'KB');
+  } catch (e) {
+    toast('图片处理失败：' + (e.message || '未知错误'), 4000);
+  }
+}
+
+/* 压缩 + 处理 EXIF 方向（避免 iOS 拍照旋转） */
+async function compressImage(file) {
+  const maxSide = APP.maxImageSide;
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (e1) {
+    try { bitmap = await createImageBitmap(file); } catch (e2) { bitmap = null; }
+  }
+
+  function sizeOf(w, h) {
+    let nw = w, nh = h;
+    if (Math.max(w, h) > maxSide) {
+      const r = maxSide / Math.max(w, h);
+      nw = Math.round(w * r);
+      nh = Math.round(h * r);
+    }
+    return { w: nw, h: nh };
+  }
+  function toBlob(canvas) {
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (b) {
+        if (b) resolve(b);
+        else {
+          try {
+            const dataUrl = canvas.toDataURL('image/jpeg', APP.imageQuality);
+            resolve(dataUrlToBlob(dataUrl));
+          } catch (e) { reject(e); }
+        }
+      }, 'image/jpeg', APP.imageQuality);
+    });
+  }
+
+  if (bitmap) {
+    const s = sizeOf(bitmap.width, bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = s.w; canvas.height = s.h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, s.w, s.h);
+    ctx.drawImage(bitmap, 0, 0, s.w, s.h);
+    if (bitmap.close) bitmap.close();
+    return toBlob(canvas);
+  }
+
+  // 兜底：<img> 解码（多数浏览器会按 EXIF 自动纠正方向）
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise(function (resolve, reject) {
+      const im = new Image();
+      im.onload = function () { resolve(im); };
+      im.onerror = function () { reject(new Error('图片解码失败')); };
+      im.src = url;
+    });
+    const s = sizeOf(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = s.w; canvas.height = s.h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, s.w, s.h);
+    ctx.drawImage(img, 0, 0, s.w, s.h);
+    return await toBlob(canvas);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const PICK_FIELDS_MISTAKE = ['type', 'stem', 'answer', 'analysis', 'knowledgePoint', 'initErrorReason', 'stuckNote', 'hint', 'note'];
+const PICK_FIELDS_VOCAB = ['subType', 'front', 'phonetic', 'back', 'example', 'mySentence', 'initErrorReason', 'note'];
+const FIELD_IMAGE_FIELDS = ['stuckNote', 'answer', 'analysis', 'hint'];
+
+/* 图片类错误 -> 给用户看的一句话（文字与图片的失败必须分开说） */
+function imageErrText(e) {
+  if (e && e.name === 'IMAGE_QUOTA_EXCEEDED') return '图片过大或本地存储已满，本题只保存了文字，建议导出备份';
+  return '当前环境不支持保存图片，本题只保存了文字';
+}
+
+async function saveItem() {
+  const f = S.form;
+  if (!f) return;
+  const data = f.data;
+  const subject = getSubject(f.subjectId);
+  if (!subject) return;
+
+  // ---------- 1. 文字校验 ----------
+  if (f.template === 'mistake') {
+    if (!data.imageKey && !f.imageBlob && !String(data.stem || '').trim()) {
+      toast('至少写一句题干，或者选一张题图');
+      return;
+    }
+  } else {
+    if (!String(data.front || '').trim()) { toast('正面内容不能空'); return; }
+    if (!String(data.back || '').trim()) { toast('背面内容不能空'); return; }
+  }
+
+  // ---------- 2. 先只写文字：保证「文字一定存进去」 ----------
+  const pick = f.template === 'mistake' ? PICK_FIELDS_MISTAKE : PICK_FIELDS_VOCAB;
+  const payload = {};
+  pick.forEach(function (k) { if (data[k] != null) payload[k] = typeof data[k] === 'string' ? data[k].trim() : data[k]; });
+
+  const wasEdit = !!f.editId;
+  let item = null;
+  if (wasEdit) {
+    item = S.items.filter(function (i) { return i.id === f.editId; })[0];
+    if (!item) { toast('找不到这条记录'); return; }
+    Object.assign(item, payload);
+  } else {
+    item = {
+      id: uid('it'),
+      subjectId: subject.id,
+      template: f.template,
+      imageKey: '',
+      fieldImages: {},
+      createdAt: nowLocalISO(),
+      status: 'active',
+      nextReviewAt: Review.today(),
+      reviewCount: 0,
+      streak: 0,
+      stem: '', answer: '', analysis: '', knowledgePoint: '', initErrorReason: '', stuckNote: '', hint: '', note: '',
+      front: '', phonetic: '', back: '', example: '', mySentence: ''
+    };
+    if (f.template === 'mistake') item.type = payload.type || 'mistake';
+    else item.subType = payload.subType || 'word';
+    Object.assign(item, payload);
+    if (!item.fieldImages) item.fieldImages = {};
+    S.items.push(item);
+  }
+
+  if (!saveItems()) {
+    if (!wasEdit) S.items = S.items.filter(function (i) { return i.id !== item.id; });
+    toast('文字也没能保存：本地存储已满，请先导出备份再清理旧记录', 5200);
+    return;
+  }
+
+  // ---------- 3. 再处理图片：失败只影响图片，文字已落盘 ----------
+  let imgMsg = '';
+  const oldKey = data.imageKey || '';
+  if (f.imageBlob) {
+    const newKey = uid('img');
+    try {
+      await Store.putImage(newKey, f.imageBlob);
+      item.imageKey = newKey;
+    } catch (e) {
+      imgMsg = imgMsg || imageErrText(e);
+      if (e && e.name === 'IMAGE_STORE_UNAVAILABLE') degradeImageStore();
+    }
+  } else if (f.imageRemoved) {
+    item.imageKey = '';
+  }
+  if (oldKey && oldKey !== item.imageKey) {
+    try { await Store.deleteImage(oldKey); } catch (e) { /* ignore */ }
+    IMG_CACHE.delete(oldKey);
+  }
+
+  if (f.template === 'mistake') {
+    const fm = Object.assign({}, item.fieldImages || {});
+    for (let i = 0; i < FIELD_IMAGE_FIELDS.length; i++) {
+      const field = FIELD_IMAGE_FIELDS[i];
+      const blob = f.fieldBlobs[field];
+      if (!blob) continue;
+      const key = uid('img');
+      try {
+        await Store.putImage(key, blob);
+        fm[field] = key;
+      } catch (e) {
+        imgMsg = imgMsg || imageErrText(e);
+        if (e && e.name === 'IMAGE_STORE_UNAVAILABLE') degradeImageStore();
+      }
+    }
+    for (let i = 0; i < FIELD_IMAGE_FIELDS.length; i++) {
+      const field = FIELD_IMAGE_FIELDS[i];
+      const gone = f.fieldRemovedKeys[field];
+      if (!gone) continue;
+      delete fm[field];
+      try { await Store.deleteImage(gone); } catch (e) { /* ignore */ }
+      IMG_CACHE.delete(gone);
+    }
+    // 丢掉空的 key
+    Object.keys(fm).forEach(function (k) { if (!fm[k]) delete fm[k]; });
+    item.fieldImages = fm;
+  }
+
+  if (!saveItems()) {
+    toast('图片信息没能写进本地存储，文字部分已保存', 5200);
+  }
+
+  S.form = null;
+  checkQuota();
+  if (imgMsg) toast(imgMsg, 6000);
+  else toast(wasEdit ? '已更新' : '已保存，可以开始复习了', 2200);
+  nav(wasEdit ? '#/detail?id=' + item.id : '#/home');
+}
+
+/* =========================================================
+ * 复习中心
+ * ========================================================= */
+function pageReviewCenter(params) {
+  const subject = currentSubject();
+  if (!subject) return '<div class="section"><div class="card">还没有学科。</div></div>';
+  if (params.view === 'today' || params.view === 'week') return summaryView(subject, params.view);
+
+  const tpl = templateOf(subject);
+  const t = Review.today();
+  const rows = tpl.pools.map(function (p) {
+    const due = dueItemsOf(subject.id, p.key);
+    const total = poolItems(subject.id, p.key).length;
+    const avg = Review.avgDwellMs(p.key, S.logs) / 1000;
+    return '<div class="card pool">'
+      + '<div class="pool-head"><b>' + esc(p.label) + '</b>'
+      + '<span class="muted">' + due.length + ' 张到期 / 共 ' + total + ' 张</span></div>'
+      + '<div class="hint">平均 ' + Math.round(avg) + ' 秒/张' + (due.length ? ' · 预计 ' + Review.fmtSeconds(due.length * avg) : '') + '</div>'
+      + '<div class="btn-row">'
+      + '<button class="btn btn-primary" data-act="nav" data-to="#/cards?pool=' + p.key + '"'
+      + (due.length ? '' : ' disabled') + '>' + (due.length ? '开始' + p.short + '复习' : '暂无到期') + '</button>'
+      + '<button class="btn btn-ghost" data-act="nav" data-to="#/add">＋ 录入</button>'
+      + '</div></div>';
+  }).join('');
+
+  const daySum = Review.summary(S.items, S.logs, t, t);
+  const weekSum = Review.summary(S.items, S.logs, Review.addDays(t, -6), t);
+
+  return ''
+    + '<header class="topbar"><div class="topbar-title">复习中心</div>'
+    + '<span class="topbar-note">' + Review.today() + '</span></header>'
+    + subjectChips()
+    + '<section class="section">' + rows + '</section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>回顾与总结</h2></div>'
+    + '<div class="card stack-d">'
+    + '<button class="row" data-act="nav" data-to="#/review-center?view=today"><span class="row-main"><b>今日学习回顾</b>'
+    + '<span class="row-sub">今天录入 ' + daySum.createdCount + ' 条 · 复习 ' + daySum.reviewedCount + ' 次</span></span><span class="arrow">›</span></button>'
+    + '<button class="row" data-act="nav" data-to="#/review-center?view=week"><span class="row-main"><b>本周学习总结</b>'
+    + '<span class="row-sub">近 7 天录入 ' + weekSum.createdCount + ' 条 · 复习 ' + weekSum.reviewedCount + ' 次</span></span><span class="arrow">›</span></button>'
+    + '</div></section>';
+}
+
+function summaryView(subject, view) {
+  const t = Review.today();
+  const from = view === 'today' ? t : Review.addDays(t, -6);
+  const sum = Review.summary(S.items, S.logs, from, t);
+  const logs = S.logs.filter(function (l) { return l.date >= from && l.date <= t; });
+  const itemMap = new Map();
+  S.items.forEach(function (i) { itemMap.set(i.id, i); });
+
+  let body = '';
+  if (view === 'week') {
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = Review.addDays(t, -i);
+      days.push({ d: d, n: S.logs.filter(function (l) { return l.date === d; }).length });
+    }
+    const max = Math.max.apply(null, days.map(function (x) { return x.n; }).concat([1]));
+    body += '<div class="card"><div class="sec-head"><h2>每日复习次数</h2></div><div class="bars">'
+      + days.map(function (x) {
+        const h = Math.max(4, Math.round((x.n / max) * 64));
+        return '<div class="bar-col"><i style="height:' + h + 'px"></i><span>' + fmtDate(x.d) + '</span><b>' + (x.n || '') + '</b></div>';
+      }).join('') + '</div></div>';
+  }
+
+  const list = logs.slice(-40).reverse().map(function (l) {
+    const it = itemMap.get(l.itemId);
+    const subject2 = it ? getSubject(it.subjectId) : null;
+    let title = '';
+    if (it) {
+      if (it.template === 'vocabulary') title = it.front || '';
+      else title = it.knowledgePoint || (it.stem || '').slice(0, 18) || (it.type === 'no-idea' ? '无思路题' : '错题');
+    }
+    const label = it ? templateOf(subject2 || subject).ratingLabel(it, l.result) : l.result;
+    const goAttr = it ? ' data-act="nav" data-to="#/detail?id=' + it.id + '"' : '';
+    return '<button class="log-row log-btn"' + goAttr + '><span class="log-time">' + (l.reviewedAt || '').slice(11, 16) + '</span>'
+      + '<span class="log-main"><b>' + esc(title || '—') + '</b>'
+      + '<span class="row-sub">' + esc(subject2 ? shortName(subject2.name) : '') + ' · ' + esc(label)
+      + (l.dwellMs ? ' · ' + fmtSecShort(l.dwellMs) : '') + (l.tooFast ? ' · 秒过' : '') + '</span></span></button>';
+  }).join('');
+
+  return ''
+    + '<header class="topbar">'
+    + '<button class="btn btn-mini" data-act="nav" data-to="#/review-center">‹ 返回</button>'
+    + '<div class="topbar-title">' + (view === 'today' ? '今日学习回顾' : '本周学习总结') + '</div>'
+    + '</header>'
+    + '<section class="section">'
+    + '<div class="card sum"><div class="sum-grid">'
+    + '<div><b>' + sum.createdCount + '</b><span>新录入</span></div>'
+    + '<div><b>' + sum.reviewedCount + '</b><span>复习次数</span></div>'
+    + '<div><b>' + sum.reviewedItemCount + '</b><span>覆盖卡片</span></div>'
+    + '</div>'
+    + '<div class="kv"><span class="kv-k">平均停留</span><span>' + (sum.avgDwellMs ? fmtSecShort(sum.avgDwellMs) : '—') + '</span></div>'
+    + '<div class="kv"><span class="kv-k">秒过</span><span>' + sum.fastCount + ' 张</span></div>'
+    + (sum.errorRanking.length ? '<div class="kv kv-top"><span class="kv-k">错因排行</span><div class="tag-wrap">'
+      + sum.errorRanking.map(function (r) { return '<span class="tag tag-warn">' + esc(r.reason) + ' ×' + r.count + '</span>'; }).join('') + '</div></div>' : '')
+    + (sum.knowledgePoints.length ? '<div class="kv kv-top"><span class="kv-k">知识点</span><div class="tag-wrap">'
+      + sum.knowledgePoints.map(function (k) { return '<span class="tag">' + esc(k) + '</span>'; }).join('') + '</div></div>' : '')
+    + '</div></section>'
+    + body
+    + '<section class="section"><div class="sec-head"><h2>复习记录</h2><span class="muted">' + (logs.length ? '最近 ' + Math.min(logs.length, 40) + ' 条' : '') + '</span></div>'
+    + (list ? '<div class="card stack-d">' + list + '</div>' : '<div class="card empty">这段时间还没有复习记录。</div>')
+    + '</section>';
+}
+
+/* =========================================================
+ * 卡片复习
+ * ========================================================= */
+function pageCards(params) {
+  const poolKey = params.pool || (templateOf(currentSubject()).pools[0] || {}).key;
+  if (!S.card) return cardsStart(poolKey);
+  return cardView();
+}
+
+function cardsStart(poolKey) {
+  const subject = currentSubject();
+  if (!subject) return '<div class="section"><div class="card">还没有学科。</div></div>';
+  const pool = getPool(subject, poolKey);
+  const due = dueItemsOf(subject.id, poolKey);
+  const avg = Review.avgDwellMs(poolKey, S.logs) / 1000;
+  const minEst = due.length * avg;
+  const suggestCount = Math.min(10, Math.max(1, due.length));
+
+  return ''
+    + '<header class="topbar">'
+    + '<button class="btn btn-mini" data-act="nav" data-to="#/review-center">‹ 返回</button>'
+    + '<div class="topbar-title">' + esc(pool.label) + '</div>'
+    + '<span class="topbar-note">' + esc(shortName(subject.name)) + '</span>'
+    + '</header>'
+    + '<section class="section"><div class="card start">'
+    + '<div class="start-title">' + (due.length ? due.length + ' 张到期' : '暂时没有到期的卡片') + '</div>'
+    + (due.length ? '<div class="start-meta">平均 ' + Math.round(avg) + ' 秒/张 · 全部清完' + Review.fmtSeconds(minEst) + '</div>' : '<div class="start-meta">去录入几条，或者等明天再来。</div>')
+    + (due.length ? (
+      '<button class="btn btn-primary btn-lg" data-act="start" data-pool="' + poolKey + '">复习全部 ' + due.length + ' 张</button>'
+      + '<div class="inline-input"><span>只复习</span><input id="start-count" type="number" min="1" max="' + due.length + '" value="' + suggestCount + '"><span>张</span>'
+      + '<button class="btn btn-ghost" data-act="start-count" data-pool="' + poolKey + '">开始</button></div>'
+      + '<div class="inline-input"><span>只复习</span><input id="start-min" type="number" min="1" value="10"><span>分钟（约 '
+      + Math.max(1, Math.round(600 / Math.max(5, avg))) + ' 张）</span>'
+      + '<button class="btn btn-ghost" data-act="start-min" data-pool="' + poolKey + '">开始</button></div>'
+      + '<p class="hint">中途退出不影响：评过分的已经记进日志，没评分的还留在到期队列里。</p>'
+    ) : '')
+    + '</div></section>';
+}
+
+function startSession(poolKey, limit) {
+  const subject = currentSubject();
+  const due = dueItemsOf(subject.id, poolKey);
+  if (!due.length) { toast('这个池子没有到期的卡片'); return; }
+  const queue = limit && limit > 0 ? due.slice(0, limit) : due.slice();
+  S.card = {
+    pool: poolKey,
+    subjectId: subject.id,
+    queue: queue,
+    idx: 0,
+    rated: 0,
+    total: queue.length,
+    globalDue: due.length,
+    flipped: false,
+    errorReason: '',
+    accum: 0,
+    visibleSince: 0,
+    done: false
+  };
+  resetDwell();
+  render();
+}
+
+function resetDwell() {
+  const c = S.card;
+  if (!c) return;
+  c.accum = 0;
+  c.visibleSince = (typeof document.hidden === 'boolean' ? !document.hidden : true) ? performance.now() : 0;
+}
+function dwellNow() {
+  const c = S.card;
+  if (!c) return 0;
+  let ms = c.accum || 0;
+  if (c.visibleSince) ms += performance.now() - c.visibleSince;
+  return Math.max(0, ms);
+}
+function tickCardTimer() {
+  const el = document.getElementById('dwell');
+  if (!el || !S.card || !S.settings.showCardTimer) return;
+  el.textContent = (dwellNow() / 1000).toFixed(1) + 's';
+}
+
+function cardView() {
+  const c = S.card;
+  if (c.done || c.idx >= c.queue.length) return cardsDone();
+  const item = c.queue[c.idx];
+  const tpl = REVIEW_TEMPLATES[item.template];
+  const ratings = tpl.ratings(item);
+  const globalLeft = Math.max(0, c.globalDue - c.rated);
+  if (!c.errorReason) {
+    const last = S.logs.filter(function (l) { return l.itemId === item.id && l.errorReason; }).slice(-1)[0];
+    c.errorReason = last ? last.errorReason : (item.initErrorReason || '');
+  }
+
+  return ''
+    + '<header class="topbar topbar-flat">'
+    + '<button class="btn btn-mini" data-act="exit-cards">‹ 退出</button>'
+    + '<div class="topbar-title">本次 ' + (c.rated + 1) + '/' + c.total + '</div>'
+    + (S.settings.showCardTimer ? '<span class="timer" id="dwell">0.0s</span>' : '<span class="topbar-note">' + (globalLeft ? '全局还剩 ' + globalLeft : '') + '</span>')
+    + '</header>'
+    + '<div class="progress"><i style="width:' + Math.round((c.rated / Math.max(1, c.total)) * 100) + '%"></i></div>'
+    + '<div class="card-stage">'
+    + '<div class="flip' + (c.flipped ? ' flipped' : '') + '" data-act="flip">'
+    + '<div class="face front">' + tpl.front(item) + '<div class="face-tip">点击卡片翻面</div></div>'
+    + '<div class="face back">' + tpl.back(item) + backExtras(item) + '</div>'
+    + '</div></div>'
+    + '<div class="rate-bar' + (c.flipped ? '' : ' disabled') + '">'
+    + ratings.map(function (r) {
+      return '<button class="rate rate-' + r.v + '" data-act="rate" data-result="' + r.v + '"' + (c.flipped ? '' : ' disabled') + '>' + esc(r.t) + '</button>';
+    }).join('')
+    + '</div>'
+    + (globalLeft > 0 && c.total < c.globalDue ? '<div class="remain-note">本次 ' + c.total + ' 张，全局还剩 ' + globalLeft + ' 张在队列里</div>' : '');
+}
+
+function backExtras(item) {
+  let html = '';
+  if (item.template === 'mistake') {
+    const subject = getSubject(item.subjectId);
+    const opts = (subject && subject.errorReasonOptions) || [];
+    const cur = S.card ? S.card.errorReason : '';
+    html += '<div class="bk bk-edit"><div class="bk-h">本次错因（可改）</div>'
+      + '<div class="chips" data-chip-group="error">'
+      + opts.map(function (o) {
+        return '<button type="button" class="chip' + (o === cur ? ' is-on' : '') + '" data-act="card-chip" data-value="' + esc(o) + '">' + esc(o) + '</button>';
+      }).join('')
+      + '</div>'
+      + '<input class="input input-sm" id="card-reason" value="' + esc(cur) + '" placeholder="或者自己写一个错因">'
+      + '</div>';
+  }
+  if (item.subType === 'sentence-pattern') {
+    html += '<div class="bk bk-edit"><div class="bk-h">我的仿写</div>'
+      + '<textarea class="input textarea" id="my-sentence" rows="2" placeholder="造一句自己的">' + esc(item.mySentence || '') + '</textarea>'
+      + '<button class="btn btn-ghost btn-sm" data-act="save-sentence">保存仿写</button></div>';
+  }
+  return html;
+}
+
+function cardsDone() {
+  const c = S.card || { rated: 0, globalDue: 0, total: 0 };
+  const left = Math.max(0, (c.globalDue || 0) - (c.rated || 0));
+  return ''
+    + '<header class="topbar"><div class="topbar-title">完成</div></header>'
+    + '<section class="section"><div class="card done">'
+    + '<div class="done-emoji">■</div>'
+    + '<div class="start-title">这一轮结束了</div>'
+    + '<p class="muted">本次复习 ' + (c.rated || 0) + ' 张，'
+    + (left ? '还有 ' + left + ' 张到期，可以再来一轮。' : '到期卡片已清空。') + '</p>'
+    + '<div class="btn-row">'
+    + '<button class="btn btn-primary" data-act="nav" data-to="#/review-center">回复习中心</button>'
+    + '<button class="btn btn-ghost" data-act="nav" data-to="#/overview">看概览</button>'
+    + '</div></div></section>';
+}
+
+function flipCard(e) {
+  const c = S.card;
+  if (!c || c.flipped) return;
+  if (e && e.target && e.target.closest && e.target.closest('input, textarea, button, label')) return;
+  c.flipped = true;
+  const flipEl = document.querySelector('.flip');
+  if (flipEl) flipEl.classList.add('flipped');
+  const bar = document.querySelector('.rate-bar');
+  if (bar) {
+    bar.classList.remove('disabled');
+    $$('button', bar).forEach(function (b) { b.disabled = false; });
+  }
+}
+
+function rateCard(result) {
+  const c = S.card;
+  if (!c || !c.flipped) return;
+  const item = c.queue[c.idx];
+  if (!item) return;
+  const reasonInput = document.getElementById('card-reason');
+  if (reasonInput) c.errorReason = reasonInput.value.trim();
+
+  const dwellMs = Math.round(dwellNow());
+  const tooFast = dwellMs > 0 && dwellMs < APP.tooFastMs;
+  const sched = Review.schedule(item, result, Review.today());
+  Object.assign(item, sched);
+  item.reviewCount = (item.reviewCount || 0) + 1;
+
+  S.logs.push({
+    id: uid('log'),
+    itemId: item.id,
+    itemType: Review.itemTypeOf(item),
+    reviewedAt: nowLocalISO(),
+    date: Review.today(),
+    result: result,
+    errorReason: c.errorReason || '',
+    note: '',
+    dwellMs: dwellMs,
+    tooFast: tooFast
+  });
+  saveItems();
+  saveLogs();
+
+  c.rated++;
+  c.idx++;
+  c.flipped = false;
+  c.errorReason = '';
+  if (c.idx >= c.queue.length) c.done = true;
+  if (!c.done) resetDwell();
+  render();
+  if (c.done) toast('本轮完成，共 ' + c.rated + ' 张');
+}
+
+/* =========================================================
+ * 详情
+ * ========================================================= */
+function pageDetail(params) {
+  const item = S.items.filter(function (i) { return i.id === params.id; })[0];
+  if (!item) {
+    return '<header class="topbar"><button class="btn btn-mini" data-act="back">‹ 返回</button>'
+      + '<div class="topbar-title">详情</div></header>'
+      + '<section class="section"><div class="card empty">找不到这条记录，可能已被删除。</div></section>';
+  }
+  const subject = getSubject(item.subjectId);
+  const tpl = templateOf(subject || currentSubject());
+  const logs = S.logs.filter(function (l) { return l.itemId === item.id; }).slice().reverse();
+  const reasons = [];
+  logs.forEach(function (l) { if (l.errorReason && reasons.indexOf(l.errorReason) < 0) reasons.push(l.errorReason); });
+
+  let body = '';
+  if (item.template === 'mistake') {
+    body = (item.imageKey ? '<img class="q-img" data-image-key="' + item.imageKey + '" alt="题目图片">' : '')
+      + kv('类型', item.type === 'no-idea' ? '无思路' : '错题')
+      + kv('知识点', item.knowledgePoint || '—')
+      + kv('题干', item.stem || '—', true)
+      + kv('初步错因', item.initErrorReason || '—')
+      + kvRich('当时卡点', nl2br(item.stuckNote) + fieldImg(item, 'stuckNote', 'q-img-detail'))
+      + (item.type === 'no-idea'
+        ? kvRich('思路提示', nl2br(item.hint) + fieldImg(item, 'hint', 'q-img-detail'))
+        : kvRich('答案', nl2br(item.answer) + fieldImg(item, 'answer', 'q-img-detail'))
+          + kvRich('解析', nl2br(item.analysis) + fieldImg(item, 'analysis', 'q-img-detail')))
+      + (item.note ? kv('备注', item.note, true) : '');
+  } else {
+    body = kv('类型', item.subType === 'word' ? '单词' : '句型')
+      + kv('正面', item.front || '—', true)
+      + (item.phonetic ? kv('音标', item.phonetic) : '')
+      + kv('背面', item.back || '—', true)
+      + kv('例句', item.example || '—', true)
+      + (item.mySentence ? kv('我的仿写', item.mySentence, true) : '')
+      + (item.note ? kv('备注', item.note, true) : '');
+  }
+
+  const logRows = logs.map(function (l) {
+    return '<div class="log-row"><span class="log-time">' + fmtDate(l.date) + '</span>'
+      + '<span class="log-main"><b>' + esc(tpl.ratingLabel(item, l.result)) + '</b>'
+      + '<span class="row-sub">' + (l.errorReason ? esc(l.errorReason) : '未填错因')
+      + (l.dwellMs ? ' · ' + fmtSecShort(l.dwellMs) : '') + (l.tooFast ? ' · 秒过' : '')
+      + '</span></span></div>';
+  }).join('');
+
+  return ''
+    + '<header class="topbar">'
+    + '<button class="btn btn-mini" data-act="back">‹ 返回</button>'
+    + '<div class="topbar-title">详情</div>'
+    + '<span class="topbar-note">' + esc(subject ? shortName(subject.name) : '') + '</span>'
+    + '</header>'
+    + '<section class="section"><div class="card">' + body + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>复习状态</h2></div><div class="card">'
+    + kv('状态', item.status === 'archived' ? '已归档（连续 2 次“会了”）' : '在复习队列')
+    + kv('下次复习', item.nextReviewAt || '—')
+    + kv('已复习', (item.reviewCount || 0) + ' 次')
+    + kv('连续记得', (item.streak || 0) + ' 次')
+    + (reasons.length ? kv('错因历史', reasons.join(' → '), true) : '')
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>复习记录</h2></div>'
+    + (logRows ? '<div class="card stack-d">' + logRows + '</div>' : '<div class="card empty">还没有复习记录。</div>')
+    + '</section>'
+    + '<section class="section"><div class="btn-row">'
+    + '<button class="btn btn-primary" data-act="nav" data-to="#/add?edit=' + item.id + '">编辑</button>'
+    + '<button class="btn btn-ghost danger" data-act="delete-item" data-id="' + item.id + '">删除</button>'
+    + '</div></section>';
+}
+
+function kvRich(k, html) {
+  return '<div class="kv kv-block"><span class="kv-k">' + esc(k) + '</span>'
+    + '<span class="kv-v">' + (html || '<span class="muted">—</span>') + '</span></div>';
+}
+
+function kv(k, v, block) {
+  return '<div class="kv' + (block ? ' kv-block' : '') + '"><span class="kv-k">' + esc(k) + '</span>'
+    + '<span class="kv-v">' + (block ? esc(v).replace(/\n/g, '<br>') : esc(v)) + '</span></div>';
+}
+
+async function deleteItem(id) {
+  const item = S.items.filter(function (i) { return i.id === id; })[0];
+  if (!item) return;
+  if (!confirm('删除这条记录？对应的复习日志和图片也会一起删除，不能恢复。')) return;
+  const doomed = [];
+  if (item.imageKey) doomed.push(item.imageKey);
+  if (item.fieldImages) {
+    Object.keys(item.fieldImages).forEach(function (k) {
+      if (item.fieldImages[k]) doomed.push(item.fieldImages[k]);
+    });
+  }
+  for (let i = 0; i < doomed.length; i++) {
+    try { await Store.deleteImage(doomed[i]); } catch (e) { /* ignore */ }
+    IMG_CACHE.delete(doomed[i]);
+  }
+  S.items = S.items.filter(function (i) { return i.id !== id; });
+  S.logs = S.logs.filter(function (l) { return l.itemId !== id; });
+  saveItems();
+  saveLogs();
+  toast('已删除');
+  nav('#/home');
+}
+
+/* =========================================================
+ * 概览（原统计页合并到这里）
+ * ========================================================= */
+function pageOverview() {
+  const t = Review.today();
+  const from7 = Review.addDays(t, -6);
+  const dueAll = S.items.filter(function (i) { return Review.isDue(i, t); });
+  const logs7 = S.logs.filter(function (l) { return l.date >= from7 && l.date <= t; });
+
+  const groups = ['mistake', 'no-idea', 'word', 'sentence-pattern'].map(function (k) {
+    const count = dueAll.filter(function (i) { return Review.itemTypeOf(i) === k; }).length;
+    const avg = Review.avgDwellMs(k, S.logs) / 1000;
+    return { key: k, count: count, avg: avg, sec: count * avg };
+  });
+  const totalSec = groups.reduce(function (a, g) { return a + g.sec; }, 0);
+  const totalDue = dueAll.length;
+
+  const avg7 = logs7.length / 7;
+  const comp = Review.completionRate(S.items, S.logs, 7);
+  const avgDwell7 = Review._avgFrom(logs7);
+  const fast7 = logs7.filter(function (l) { return l.tooFast; }).length;
+
+  const groupLabel = { mistake: '错题', 'no-idea': '无思路题', word: '单词', 'sentence-pattern': '句型' };
+  const groupRows = groups.map(function (g) {
+    return '<div class="kv"><span class="kv-k">' + groupLabel[g.key] + '</span>'
+      + '<span class="kv-v">' + g.count + ' 张 · 约 ' + Math.round(g.avg) + ' 秒/张'
+      + (g.count ? ' · ' + Review.fmtSeconds(g.sec) : '') + '</span></div>';
+  }).join('');
+
+  // 学科拆分
+  const subjRows = S.subjects.map(function (s) {
+    const items = S.items.filter(function (i) { return i.subjectId === s.id; });
+    const due = items.filter(function (i) { return Review.isDue(i, t); });
+    return '<div class="kv"><span class="kv-k">' + esc(shortName(s.name)) + '</span>'
+      + '<span class="kv-v">共 ' + items.length + ' 条 · 到期 ' + due.length + '</span></div>';
+  }).join('');
+
+  // 知识点 / 词性分布
+  const kpMap = new Map();
+  S.items.forEach(function (i) {
+    if (i.template === 'mistake' && i.knowledgePoint) {
+      kpMap.set(i.knowledgePoint, (kpMap.get(i.knowledgePoint) || 0) + 1);
+    }
+  });
+  const kpArr = Array.from(kpMap.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8);
+  const kpMax = kpArr.length ? kpArr[0][1] : 1;
+  const kpHTML = kpArr.length ? kpArr.map(function (e) {
+    return '<div class="dist-row"><span class="dist-k">' + esc(e[0]) + '</span>'
+      + '<span class="dist-bar"><i style="width:' + Math.round((e[1] / kpMax) * 100) + '%"></i></span>'
+      + '<b>' + e[1] + '</b></div>';
+  }).join('') : '<div class="muted small">还没有标注知识点的错题。</div>';
+
+  const subMap = { word: 0, 'sentence-pattern': 0 };
+  S.items.forEach(function (i) { if (i.template === 'vocabulary' && subMap[i.subType] != null) subMap[i.subType]++; });
+  const subHTML = '<div class="kv"><span class="kv-k">单词 / 句型</span><span class="kv-v">' + subMap.word + ' / ' + subMap['sentence-pattern'] + '</span></div>';
+
+  // 错因排行
+  const rank = Review.errorRanking(S.logs, 6);
+  const rankMax = rank.length ? rank[0].count : 1;
+  const rankHTML = rank.length ? rank.map(function (r) {
+    return '<div class="dist-row"><span class="dist-k">' + esc(r.reason) + '</span>'
+      + '<span class="dist-bar"><i class="warn" style="width:' + Math.round((r.count / rankMax) * 100) + '%"></i></span>'
+      + '<b>' + r.count + '</b></div>';
+  }).join('') : '<div class="muted small">还没有错因记录，复习时选一下错因就会出现排行。</div>';
+
+  return ''
+    + '<header class="topbar"><div class="topbar-title">概览</div><span class="topbar-note">' + t + '</span></header>'
+    + '<section class="section">'
+    + '<div class="card hero">'
+    + '<div class="hero-num">' + totalDue + '</div>'
+    + '<div class="hero-label">张卡片待复习</div>'
+    + '<div class="hero-sub">全部清完' + (totalDue ? Review.fmtSeconds(totalSec) : '') + '</div>'
+    + '<div class="btn-row"><button class="btn btn-primary" data-act="nav" data-to="#/review-center"'
+    + (totalDue ? '' : ' disabled') + '>去复习</button></div>'
+    + '</div></section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>按类型拆分</h2></div>'
+    + '<div class="card">' + groupRows + '</div>'
+    + '</section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>近 7 天</h2></div>'
+    + '<div class="card"><div class="sum-grid">'
+    + '<div><b>' + avg7.toFixed(1) + '</b><span>日均复习</span></div>'
+    + '<div><b>' + Math.round(comp.rate * 100) + '%</b><span>完成率</span></div>'
+    + '<div><b>' + (avgDwell7 ? (avgDwell7 / 1000).toFixed(1) + 's' : '—') + '</b><span>平均停留</span></div>'
+    + '</div>'
+    + '<div class="kv"><span class="kv-k">到期池</span><span class="kv-v">' + comp.done + ' / ' + comp.pool + ' 张已复习</span></div>'
+    + '<div class="kv"><span class="kv-k">秒过</span><span class="kv-v">' + fast7 + ' 张（停留不足 2 秒，不计入平均耗时样本）</span></div>'
+    + '<div class="hint">完成率 = 近 7 天内被复习过的到期卡片 ÷ 当前到期池。计时只用于估算时间，不代表认真程度。</div>'
+    + '</div></section>'
+    + '<section class="section">'
+    + '<div class="sec-head"><h2>按每天多少张算</h2></div>'
+    + '<div class="card">'
+    + '<div class="inline-input"><span>每天</span><input id="plan-count" type="number" min="1" value="10"><span>张 → <b id="plan-days">'
+    + (totalDue ? Math.ceil(totalDue / 10) : 0) + '</b> 天清空</span></div>'
+    + '<button class="btn btn-ghost btn-sm" data-act="calc-plan">重新计算</button>'
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>各学科</h2></div><div class="card">' + subjRows + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>知识点分布</h2></div><div class="card">' + kpHTML + subHTML + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>错因排行</h2></div><div class="card">' + rankHTML + '</div></section>';
+}
+
+/* =========================================================
+ * 设置
+ * ========================================================= */
+function pageSettings() {
+  const s = S.settings;
+  const quota = QUOTA_NOTE;
+  const aiCfg = Store.getAiConfig();   // 读 #/ai 页同一份配置（mra:v1:aiConfig），不再读旧 settings.ai
+  const aiSub = (aiCfg.enabled && aiCfg.apiKey) ? '已就绪 · 模型 ' + esc(aiCfg.model) : '未配置';
+  const subjRows = S.subjects.map(function (sub) {
+    const n = S.items.filter(function (i) { return i.subjectId === sub.id; }).length;
+    return '<div class="kv"><span class="kv-k">' + esc(sub.name) + '</span>'
+      + '<span class="kv-v">' + esc(templateOf(sub).label) + ' · ' + n + ' 条'
+      + (sub.custom ? ' <button class="link-btn danger" data-act="del-subject" data-id="' + sub.id + '">删除</button>' : '')
+      + '</span></div>';
+  }).join('');
+
+  return ''
+    + '<header class="topbar"><div class="topbar-title">设置</div></header>'
+    + '<section class="section"><div class="sec-head"><h2>提醒</h2></div><div class="card">'
+    + '<div class="kv"><span class="kv-k">每日提醒时间</span>'
+    + '<input class="input input-inline" type="time" data-setting="remindTime" value="' + esc(s.remindTime) + '"></div>'
+    + '<div class="kv"><span class="kv-k">每日最低复习数</span>'
+    + '<input class="input input-inline" type="number" min="0" data-setting="dailyGoalMin" value="' + (s.dailyGoalMin || 0) + '"></div>'
+    + '<div class="hint">只用于提醒文案和首页“已达标”标记，不限制复习上限。填 0 表示不设目标。</div>'
+    + '<div class="kv"><span class="kv-k">浏览器通知</span><label class="switch"><input type="checkbox" data-setting="notifyOn"'
+    + (s.notifyOn ? ' checked' : '') + '><i></i></label></div>'
+    + '<div class="kv"><span class="kv-k">卡片实时计时器</span><label class="switch"><input type="checkbox" data-setting="showCardTimer"'
+    + (s.showCardTimer ? ' checked' : '') + '><i></i></label></div>'
+    + '<div class="hint">计时器默认隐藏。停留时间只用来估算清空时间，不做任何评判。</div>'
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>学科管理</h2></div><div class="card">'
+    + subjRows
+    + '<div class="divider"></div>'
+    + '<div class="flabel">添加学科</div>'
+    + '<input class="input" id="new-subject-name" placeholder="学科名称，如：大学物理">'
+    + '<select class="input" id="new-subject-template">'
+    + '<option value="mistake">复习模板：错题卡（mistake）</option>'
+    + '<option value="vocabulary">复习模板：词句卡（vocabulary）</option>'
+    + '</select>'
+    + '<input class="input" id="new-subject-reasons" placeholder="错因选项，逗号分隔，如：公式记错,单位换算错,其他">'
+    + '<button class="btn btn-primary" data-act="add-subject">添加</button>'
+    + '<div class="hint">新学科只填写名称、模板和错因，复习逻辑直接复用对应模板，不改代码。</div>'
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>AI 复盘（占位）</h2></div><div class="card">'
+    + '<button class="row" data-act="nav" data-to="#/ai"><span class="row-main"><b>AI 复盘设置</b>'
+    + '<span class="row-sub">' + aiSub + '</span></span><span class="arrow">›</span></button>'
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>数据</h2></div><div class="card">'
+    + '<div class="btn-row">'
+    + '<button class="btn btn-primary" data-act="export">导出 JSON</button>'
+    + '<button class="btn btn-ghost" data-act="import">导入 JSON</button>'
+    + '</div>'
+    + '<input type="file" id="import-file" accept="application/json,.json" hidden>'
+    + (quota ? '<div class="hint warn-text">' + quota + '</div>' : '')
+    + '<div class="hint">导出文件包含全部条目、复习日志、自定义学科和图片（图片转成 dataURL）。导入会覆盖当前全部数据，会二次确认。</div>'
+    + '<button class="btn btn-ghost danger" data-act="clear-all">清空全部数据</button>'
+    + '</div></section>'
+    + '<section class="section"><div class="sec-head"><h2>存储诊断</h2></div><div class="card">'
+    + '<div class="hint">排查「图片存不进 / 数据没保存」时用。只做只读检测，不会删除任何数据。</div>'
+    + '<div class="btn-row">'
+    + '<button class="btn btn-ghost" data-act="storage-diag">开始诊断</button>'
+    + (DIAG_TEXT ? '<button class="btn btn-ghost" data-act="copy-diag">复制结果</button>' : '')
+    + '</div>'
+    + (DIAG_TEXT ? '<pre class="diag" id="diag-out">' + esc(DIAG_TEXT) + '</pre>' : '')
+    + '</div></section>'
+    + '<section class="section"><p class="hint center">错题回顾助手 · 纯前端本地版 · 数据只在这台设备</p></section>';
+}
+
+async function runDiagnostics() {
+  const t0 = Date.now();
+  const L = [];
+  L.push('错题回顾助手 · 存储诊断');
+  L.push('时间：' + nowLocalISO());
+  L.push('协议：' + location.protocol + (location.protocol === 'file:' ? '（file:// 非安全上下文，IndexedDB 与相机常被限制）' : ''));
+  L.push('secureContext：' + (window.isSecureContext ? 'yes' : 'no'));
+  L.push('UA：' + navigator.userAgent);
+  L.push('');
+
+  const hasIDB = !!window.indexedDB;
+  L.push('indexedDB 存在：' + (hasIDB ? 'yes' : 'no'));
+  let db = null;
+  if (hasIDB) {
+    try {
+      db = await Store.openDB();
+      L.push('openDB：ok');
+    } catch (e) {
+      L.push('openDB：失败 error.name=' + ((e && e.name) || '?') + ' message=' + ((e && e.message) || ''));
+    }
+  }
+
+  if (db) {
+    const id = '__diag_' + Date.now();
+    try {
+      await Store.putImage(id, new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+      L.push('put 测试：ok');
+    } catch (e) {
+      L.push('put 测试：失败 error.name=' + ((e && e.name) || '?') + ' message=' + ((e && e.message) || ''));
+    }
+    try {
+      const b = await Store.getImage(id);
+      L.push('get 测试：' + (b ? 'ok（' + b.size + 'B）' : '返回空'));
+    } catch (e) {
+      L.push('get 测试：失败 error.name=' + ((e && e.name) || '?'));
+    }
+    try {
+      await Store.deleteImage(id);
+      L.push('delete 测试：ok');
+    } catch (e) {
+      L.push('delete 测试：失败 error.name=' + ((e && e.name) || '?'));
+    }
+  } else {
+    L.push('put/get/delete 测试：跳过（IndexedDB 不可用）');
+  }
+
+  let lsOK = false;
+  let lsErr = '';
+  try {
+    localStorage.setItem('__diag_ls__', '1');
+    localStorage.removeItem('__diag_ls__');
+    lsOK = true;
+  } catch (e) {
+    lsErr = ' error.name=' + ((e && e.name) || '?');
+  }
+  L.push('localStorage 可写：' + (lsOK ? 'yes' : 'no' + lsErr));
+  L.push('localStorage 图片兜底占用：' + Math.round(Store._lsImageBytes() / 1024) + 'KB / 上限 ' + Math.round(APP.lsImageBudget / 1024) + 'KB');
+  L.push('localStorage 键数量：' + localStorage.length);
+
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await Promise.race([
+        navigator.storage.estimate(),
+        new Promise(function (resolve) { setTimeout(function () { resolve('timeout'); }, 3000); })
+      ]);
+      if (est === 'timeout') throw new Error('estimate 超时');
+      const u = est.usage || 0;
+      const q = est.quota || 0;
+      L.push('storage.estimate：usage=' + u + 'B quota=' + q + 'B（' + (q ? (u / q * 100).toFixed(1) : '0') + '%）');
+    } catch (e) {
+      L.push('storage.estimate：失败 ' + ((e && e.message) || (e && e.name) || '?'));
+    }
+  } else {
+    L.push('storage.estimate：不支持');
+  }
+
+  L.push('');
+  L.push('最后一次数据写入异常：' + (Store.lastSaveError
+    ? (Store.lastSaveError.name + ' @ ' + Store.lastSaveError.where + ' @ ' + Store.lastSaveError.at)
+    : '无'));
+  L.push('最后一次图片写入异常：' + (Store.lastImageError
+    ? (Store.lastImageError.name + ' @ ' + Store.lastImageError.where + ' @ ' + Store.lastImageError.at)
+    : '无'));
+  L.push('当前图片后端：' + Store.imageBackend + '（IMG_DISABLED=' + IMG_DISABLED + '）');
+  L.push('条目 ' + S.items.length + ' 条 / 日志 ' + S.logs.length + ' 条');
+  L.push('耗时：' + (Date.now() - t0) + 'ms');
+
+  DIAG_TEXT = L.join('\n');
+  render();
+  toast('诊断完成，结果在下方，可复制', 2600);
+}
+
+async function copyDiag() {
+  if (!DIAG_TEXT) { toast('先点开始诊断'); return; }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(DIAG_TEXT);
+      toast('已复制到剪贴板');
+      return;
+    }
+  } catch (e) { /* 继续走选中兜底 */ }
+  const el = document.getElementById('diag-out');
+  if (el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    toast('已选中，长按或右键复制', 3000);
+  } else {
+    toast('没有可复制的内容');
+  }
+}
+
+function aiProviderLabel(p) {
+  return p === 'openai' ? 'OpenAI 兼容接口' : (p === 'ollama' ? '本地 Ollama' : '暂不配置');
+}
+
+/* =========================================================
+ * AI 复盘（占位，全程不联网）
+ * ========================================================= */
+/* =========================================================
+ * AI 复盘：用户挑题 → 打包纯文本 → 发给 DeepSeek
+ * 仅当用户点「确认发送」时向用户配置的 Base URL 发一次请求；
+ * messages 只有 system 与本批打包文本，不带任何历史上下文。
+ * ========================================================= */
+
+function aiEnsureState() {
+  if (S.ai) return S.ai;
+  S.ai = {
+    subjectIds: [],       // 已选学科（多选 chips）
+    from: '', to: '',     // 按 createdAt 的日期过滤（YYYY-MM-DD）
+    keyword: '',          // 题干关键词（大小写不敏感）
+    onlyUnsent: false,    // 仅显示未发送过的
+    selected: {},         // itemId -> true（跨筛选、跨学科保留）
+    previewOpen: false,
+    previewAutoOpened: false,
+    cfgOpen: null,        // null = 自动（未就绪时展开）
+    histOpen: false,
+    sending: false,
+    result: null,         // { ok, batchId, at, count, text?, error? }
+    abort: null,
+    leaving: false,
+    confirm: null          // 非 null = 「识别结果确认」模态打开中（会话态，不落盘）
+  };
+  return S.ai;
+}
+
+/* ---- 本地 OCR（Worker + 同源 ./ocr/ 静态资源；模型懒加载，只在遇到纯图片题时加载） ---- */
+let OCR_WORKER = null;
+let OCR_READY = false;
+let OCR_INIT_PROMISE = null;
+let OCR_PENDING = null;
+let OCR_SEQ = 0;
+
+function ocrAbortError() { const e = new Error('已取消'); e.name = 'AbortError'; return e; }
+
+function ocrTerminate() {
+  if (OCR_PENDING) {
+    try { OCR_PENDING.finish(new Error('OCR 已中止')); } catch (e) { /* ignore */ }
+    OCR_PENDING = null;
+  }
+  if (OCR_WORKER) { try { OCR_WORKER.terminate(); } catch (e) { /* ignore */ } }
+  OCR_WORKER = null;
+  OCR_READY = false;
+  OCR_INIT_PROMISE = null;
+}
+
+function ocrOnWorkerMessage(ev) {
+  const m = ev.data || {};
+  if (!OCR_PENDING || m.id !== OCR_PENDING.id) return;
+  if (m.type === 'result') OCR_PENDING.finish(null, { markdown: m.markdown || '', stats: m.stats || null });
+  else if (m.type === 'error') OCR_PENDING.finish(new Error(m.message || '识别失败'));
+}
+
+function ocrEnsureEngine(onProgress, timeoutMs) {
+  if (OCR_READY && OCR_WORKER) return Promise.resolve(OCR_WORKER);
+  if (OCR_INIT_PROMISE) return OCR_INIT_PROMISE;
+  const limit = timeoutMs || APP.ocrInitTimeoutMs || 180000;
+  const p = new Promise(function (resolve, reject) {
+    if (typeof Worker === 'undefined') { reject(new Error('当前浏览器不支持 Worker，无法本地 OCR')); return; }
+    let w = null;
+    try {
+      w = new Worker(new URL('ocr/ocr-worker.js', location.href).href, { type: 'module' });
+    } catch (e) {
+      reject(new Error('无法启动本地 OCR：' + ((e && e.message) || e)));
+      return;
+    }
+    const initId = 'ocr-init-' + (++OCR_SEQ);
+    let settled = false;
+    let timer = null;
+    const finish = function (err) {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      w.removeEventListener('message', onMsg);
+      w.removeEventListener('error', onErr);
+      if (err) {
+        try { w.terminate(); } catch (e) { /* ignore */ }
+        reject(err);
+      } else {
+        OCR_WORKER = w;
+        OCR_READY = true;
+        w.addEventListener('message', ocrOnWorkerMessage);
+        resolve(w);
+      }
+    };
+    const onMsg = function (ev) {
+      const m = ev.data || {};
+      if (m.id !== initId) return;
+      if (m.type === 'init-progress') { if (onProgress) onProgress(m.percent || 0); return; }
+      if (m.type === 'ready') { finish(null); return; }
+      if (m.type === 'error') { finish(new Error(m.message || '本地 OCR 模型加载失败')); return; }
+    };
+    const onErr = function (ev) { finish(new Error((ev && ev.message) || 'OCR Worker 脚本加载失败')); };
+    w.addEventListener('message', onMsg);
+    w.addEventListener('error', onErr);
+    timer = setTimeout(function () {
+      finish(new Error('加载本地 OCR 模型超时（' + Math.round(limit / 1000) + ' 秒）'));
+    }, limit);
+    try { w.postMessage({ type: 'init', id: initId }); }
+    catch (e) { finish(new Error('OCR 初始化失败：' + ((e && e.message) || e))); }
+  });
+  OCR_INIT_PROMISE = p.catch(function (e) { OCR_INIT_PROMISE = null; throw e; });
+  return OCR_INIT_PROMISE;
+}
+
+/* Blob → 限制最长边后的 RGBA 缓冲（主线程解码，Worker 内纯数值推理） */
+async function ocrBlobToRgba(blob) {
+  let bmp = null;
+  try { bmp = await createImageBitmap(blob); }
+  catch (e) { throw new Error('图片解码失败：' + ((e && e.message) || e)); }
+  let w = bmp.width || 0, h = bmp.height || 0;
+  if (!w || !h) { try { bmp.close && bmp.close(); } catch (e) { /* ignore */ } throw new Error('图片尺寸异常'); }
+  const maxSide = APP.ocrMaxImageSide || 1600;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
+  let ctx = null;
+  if (typeof OffscreenCanvas !== 'undefined') {
+    ctx = new OffscreenCanvas(dw, dh).getContext('2d');
+  } else {
+    const cv = document.createElement('canvas');
+    cv.width = dw; cv.height = dh;
+    ctx = cv.getContext('2d');
+  }
+  ctx.drawImage(bmp, 0, 0, dw, dh);
+  try { bmp.close && bmp.close(); } catch (e) { /* ignore */ }
+  const img = ctx.getImageData(0, 0, dw, dh);
+  return { width: dw, height: dh, rgba: img.data.buffer };
+}
+
+function ocrRequestRecognize(blob, signal) {
+  return ocrBlobToRgba(blob).then(function (img) {
+    return new Promise(function (resolve, reject) {
+      if (!OCR_WORKER || !OCR_READY) { reject(new Error('OCR 引擎未就绪')); return; }
+      if (signal && signal.aborted) { reject(ocrAbortError()); return; }
+      if (OCR_PENDING) { reject(new Error('OCR 正忙，请稍候')); return; }
+      const id = 'ocr-req-' + (++OCR_SEQ);
+      let done = false;
+      const onAbort = function () { finish(ocrAbortError()); };
+      const finish = function (err, res) {
+        if (done) return;
+        done = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        if (OCR_PENDING && OCR_PENDING.id === id) OCR_PENDING = null;
+        if (err) reject(err); else resolve(res);
+      };
+      if (signal) signal.addEventListener('abort', onAbort);
+      OCR_PENDING = { id: id, finish: finish };
+      try {
+        OCR_WORKER.postMessage({ type: 'recognize', id: id, width: img.width, height: img.height, rgba: img.rgba }, [img.rgba]);
+      } catch (e) { finish(e); }
+    });
+  });
+}
+
+async function ocrRecognizeItem(item, signal) {
+  if (!item || !item.imageKey) throw new Error('题目没有图片');
+  const blob = await Store.getImage(item.imageKey);
+  if (!blob) throw new Error('题目图片不存在');
+  return ocrRequestRecognize(blob, signal);
+}
+
+/* 单题 30s 超时（超时会终止 Worker 以停掉在途推理，下次自动重建） */
+function ocrRecognizeItemTimed(item, signal) {
+  const ms = APP.ocrItemTimeoutMs || 30000;
+  return new Promise(function (resolve, reject) {
+    let done = false;
+    const timer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      ocrTerminate();
+      reject(new Error('识别超时（' + Math.round(ms / 1000) + ' 秒）'));
+    }, ms);
+    ocrRecognizeItem(item, signal).then(function (v) {
+      if (done) return;
+      done = true; clearTimeout(timer); resolve(v);
+    }, function (e) {
+      if (done) return;
+      done = true; clearTimeout(timer); reject(e);
+    });
+  });
+}
+
+function aiCfgReady(cfg) { return !!(cfg && cfg.enabled && cfg.apiKey); }
+
+function aiEndpoint(baseUrl) {
+  let u = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!/\/chat\/completions$/i.test(u)) u += '/chat/completions';
+  return u;
+}
+
+function aiFlat(v) { return String(v == null ? '' : v).replace(/\s*\r?\n+\s*/g, ' ').trim(); }
+
+function aiCut(s, max) {
+  const chars = Array.from(String(s || ''));
+  if (chars.length <= max) return chars.join('');
+  return chars.slice(0, max).join('') + '…';
+}
+
+function aiTokenEst(text) { return Math.ceil(String(text || '').length / 3); }
+
+function aiCmpCreated(a, b) {
+  const x = a.createdAt || '', y = b.createdAt || '';
+  if (x !== y) return x < y ? 1 : -1;       // 新的在前
+  return a.id < b.id ? 1 : -1;
+}
+
+function aiHasImage(item) {
+  if (item.imageKey) return true;
+  const fm = item.fieldImages || {};
+  return Object.keys(fm).some(function (k) { return !!fm[k]; });
+}
+
+function aiCatLabel(item) {
+  if (item.template === 'mistake') {
+    const t = item.type === 'no-idea' ? '无思路' : '错题';
+    return item.knowledgePoint ? (t + '·' + String(item.knowledgePoint).trim()) : t;
+  }
+  return item.subType === 'sentence-pattern' ? '句型' : '单词';
+}
+
+/* 错因：最近一条非空复习错因，没有则用录入时的初步错因（不做任何相似归类） */
+function aiLatestReason(item) {
+  for (let i = S.logs.length - 1; i >= 0; i--) {
+    const l = S.logs[i];
+    if (l.itemId === item.id && l.errorReason && String(l.errorReason).trim()) return String(l.errorReason).trim();
+  }
+  return item.initErrorReason ? String(item.initErrorReason).trim() : '';
+}
+
+/* 答案行：错题取 answer（无思路题不出现）；词句卡 = 释义/结构，例句与仿写并入同一行 */
+function aiAnswerLine(item) {
+  if (item.template === 'mistake') {
+    if (item.type === 'no-idea') return '';
+    return aiFlat(item.answer);
+  }
+  const parts = [];
+  const back = aiFlat(item.back); if (back) parts.push(back);
+  const ex = aiFlat(item.example); if (ex) parts.push('例句：' + ex);
+  const my = aiFlat(item.mySentence); if (my) parts.push('我的仿写：' + my);
+  return parts.join(' / ');
+}
+
+function aiReviewLine(item) {
+  let wrong = 0, sum = 0, n = 0;
+  for (let i = 0; i < S.logs.length; i++) {
+    const l = S.logs[i];
+    if (l.itemId !== item.id) continue;
+    if (l.result === 'unknown') wrong++;
+    if (l.dwellMs > 0 && !l.tooFast) { sum += l.dwellMs; n++; }
+  }
+  const avg = n ? Math.round(sum / n / 1000) + '秒' : '—';
+  return '连续会了' + (item.streak || 0) + '次 / 累计错' + wrong + '次 / 平均停留' + avg;
+}
+
+/* 已勾选题目：按 S.subjects 顺序分组，组内 createdAt 倒序 */
+function aiSelectedItems(st) {
+  const set = {};
+  Object.keys(st.selected).forEach(function (k) { if (st.selected[k]) set[k] = true; });
+  const out = [];
+  S.subjects.forEach(function (s) {
+    const list = S.items.filter(function (i) { return i.subjectId === s.id && set[i.id]; });
+    list.sort(aiCmpCreated);
+    list.forEach(function (i) { out.push(i); });
+  });
+  return out;
+}
+
+function aiSelectedGroups(st) {
+  const chosen = aiSelectedItems(st);
+  const groups = [];
+  chosen.forEach(function (it) {
+    let g = groups[groups.length - 1];
+    if (!g || g.subjectId !== it.subjectId) {
+      g = { subjectId: it.subjectId, subject: getSubject(it.subjectId), items: [] };
+      groups.push(g);
+    }
+    g.items.push(it);
+  });
+  return groups;
+}
+
+/* 已选学科下的题目，经日期 / 关键词 / 仅未发送 过滤，按学科分组 */
+function aiFilteredGroups(st) {
+  const kw = String(st.keyword || '').trim().toLowerCase();
+  const from = st.from || '', to = st.to || '';
+  const groups = [];
+  S.subjects.forEach(function (s) {
+    if (st.subjectIds.indexOf(s.id) < 0) return;
+    const list = S.items.filter(function (i) {
+      if (i.subjectId !== s.id) return false;
+      const d = String(i.createdAt || '').slice(0, 10);
+      if (from && d < from) return false;
+      if (to && d > to) return false;
+      if (st.onlyUnsent && i.lastSentAt) return false;
+      if (kw) {
+        const text = String(i.template === 'mistake' ? (i.stem || '') : (i.front || '')).toLowerCase();
+        if (text.indexOf(kw) < 0) return false;
+      }
+      return true;
+    });
+    list.sort(aiCmpCreated);
+    groups.push({ subject: s, items: list });
+  });
+  return groups;
+}
+
+/* 打包文本：紧凑纯文本；图片一律写 [图片题]，绝不输出 dataURL */
+function aiPackText(st) {
+  const groups = aiSelectedGroups(st);
+  const total = groups.reduce(function (a, g) { return a + g.items.length; }, 0);
+  const lines = [];
+  lines.push('【错题分析请求】');
+  lines.push('学科：' + groups.map(function (g) {
+    return shortName(g.subject ? g.subject.name : g.subjectId);
+  }).join('、'));
+  lines.push('题目数：' + total);
+  lines.push('批次：' + nowLocalISO().slice(0, 16));
+  let n = 0;
+  groups.forEach(function (g) {
+    lines.push('[学科：' + shortName(g.subject ? g.subject.name : g.subjectId) + ']');
+    g.items.forEach(function (it) {
+      n++;
+      lines.push('[题目 ' + n + ']');
+      lines.push('ID: ' + it.id);
+      const stemSrc = it.template === 'mistake' ? (aiFlat(it.stem) || aiFlat(it.ocrStem)) : aiFlat(it.front);
+      const stem = aiCut(stemSrc, APP.aiMaxStem);
+      if (stem) lines.push('题干：' + stem);
+      if (aiHasImage(it)) lines.push('图片：[图片题]');
+      const reason = aiLatestReason(it);
+      if (reason) lines.push('错因：' + aiFlat(reason));
+      lines.push('分类：' + aiCatLabel(it));
+      const ans = aiAnswerLine(it);
+      if (ans) lines.push('答案：' + ans);
+      lines.push('复习：' + aiReviewLine(it));
+      const note = aiFlat(it.note);
+      if (note) lines.push('备注：' + note);
+    });
+  });
+  return lines.join('\n');
+}
+
+function aiCountText(st, filtered) {
+  const total = S.items.filter(function (i) { return st.subjectIds.indexOf(i.subjectId) >= 0; }).length;
+  const sel = aiSelectedItems(st).length;
+  return '共 ' + total + ' 题 · 筛出 ' + filtered + ' 题 · 已选 ' + sel + ' 题';
+}
+
+function aiItemTitle(item) {
+  let t = aiFlat(item.template === 'mistake' ? item.stem : item.front);
+  if (!t) t = aiHasImage(item) ? '[图片题]' : '（无题干）';
+  return aiCut(t, 60);
+}
+
+function aiItemHTML(item, on) {
+  const meta = fmtDate(String(item.createdAt || '').slice(0, 10)) + ' · ' + aiCatLabel(item);
+  return '<label class="ai-item' + (on ? ' is-sel' : '') + '">'
+    + '<input type="checkbox" data-ai-item="' + item.id + '"' + (on ? ' checked' : '') + '>'
+    + '<span class="ai-item-main"><span class="ai-item-title">' + esc(aiItemTitle(item)) + '</span>'
+    + '<span class="ai-item-meta">' + esc(meta) + '</span></span>'
+    + '<span class="ai-badges">'
+    + (aiHasImage(item) ? '<span class="ai-badge img">图</span>' : '')
+    + (item.lastSentAt ? '<span class="ai-badge sent">已发送</span>' : '')
+    + '</span></label>';
+}
+
+/* 列表：按学科分组的平铺列表（不按错因聚合、不做任何错因推断） */
+function aiListHTML(st, groups) {
+  const chosen = aiSelectedItems(st);
+  const selSet = {};
+  chosen.forEach(function (it) { selSet[it.id] = true; });
+  const inList = {};
+  groups.forEach(function (g) { g.items.forEach(function (it) { inList[it.id] = true; }); });
+  const outside = chosen.filter(function (it) { return !inList[it.id]; }).length;
+
+  let html = '';
+  if (outside > 0) {
+    html += '<div class="hint warn-text" id="ai-outside">已选 ' + chosen.length + ' 题（其中 ' + outside + ' 题不在当前列表）</div>';
+  }
+
+  const totalInSubs = S.items.filter(function (i) { return st.subjectIds.indexOf(i.subjectId) >= 0; }).length;
+  const flatCount = groups.reduce(function (a, g) { return a + g.items.length; }, 0);
+  if (totalInSubs === 0) {
+    return html + '<div class="card empty">这些学科里还没有题目。<br><button type="button" class="btn btn-ghost btn-sm" data-act="nav" data-to="#/add">去录入</button></div>';
+  }
+  if (flatCount === 0) {
+    return html + '<div class="card empty">没有符合当前筛选的题目。<br><button type="button" class="btn btn-ghost btn-sm" data-act="ai-reset-filter">重置筛选</button></div>';
+  }
+  groups.forEach(function (g) {
+    if (!g.items.length) return;
+    html += '<div class="ai-group"><div class="ai-group-h"><span>' + esc(shortName(g.subject.name)) + '</span><span class="muted">' + g.items.length + ' 题</span></div>'
+      + g.items.map(function (it) { return aiItemHTML(it, !!selSet[it.id]); }).join('')
+      + '</div>';
+  });
+  return html;
+}
+
+/* 关键词输入时只刷新列表与计数，避免整页重绘丢焦点 */
+function aiRefreshList() {
+  const st = S.ai;
+  if (!st) return;
+  const box = document.getElementById('ai-list');
+  if (!box) return;
+  const groups = aiFilteredGroups(st);
+  box.innerHTML = aiListHTML(st, groups);
+  const filtered = groups.reduce(function (a, g) { return a + g.items.length; }, 0);
+  const cnt = document.getElementById('ai-count');
+  if (cnt) cnt.textContent = aiCountText(st, filtered);
+  const lc = document.getElementById('ai-list-count');
+  if (lc) lc.textContent = filtered + ' 题';
+  const sb = document.getElementById('ai-selall-btn');
+  if (sb) sb.textContent = '全选筛出（' + filtered + '）';
+}
+
+function aiHistRow(b) {
+  const ids = Array.isArray(b.subjectIds) ? b.subjectIds : (b.subjectId ? [b.subjectId] : []);
+  const names = ids.map(function (id) {
+    const s = getSubject(id);
+    return shortName(s ? s.name : id);
+  }).join('、');
+  const cnt = Array.isArray(b.itemIds) ? b.itemIds.length : 0;
+  const ok = b.status === 'success';
+  const at = String(b.at || '');
+  return '<div class="log-row">'
+    + '<span class="log-time">' + esc(at.slice(5, 10).replace('-', '/')) + '</span>'
+    + '<span class="log-main"><b>' + esc(names || '—') + ' · ' + cnt + ' 题 · ' + (ok ? '成功' : '失败') + '</b>'
+    + '<span class="row-sub">' + esc(at.slice(11, 16)) + (ok ? '' : ' · ' + esc(String(b.error || '').slice(0, 60))) + '</span>'
+    + '</span></div>';
+}
+
+function pageAI() {
+  const st = aiEnsureState();
+  const cfg = Store.getAiConfig();
+  const ready = aiCfgReady(cfg);
+  const cfgOpen = st.cfgOpen == null ? !ready : st.cfgOpen;
+  const hasSubs = st.subjectIds.length > 0;
+  const groups = hasSubs ? aiFilteredGroups(st) : [];
+  const filtered = groups.reduce(function (a, g) { return a + g.items.length; }, 0);
+  const chosen = aiSelectedItems(st);
+  const selCount = chosen.length;
+  const pack = aiPackText(st);
+  const tokens = aiTokenEst(pack);
+  const batches = Store.getAiBatches();
+  const hist = batches.slice(-5).reverse();
+  const missing = [];
+  if (!cfg.enabled) missing.push('未开启启用开关');
+  if (!cfg.apiKey) missing.push('还没填 API Key');
+  const badRange = !!(st.from && st.to && st.from > st.to);
+
+  // 多学科且已选题目时，展示 “数学 2 + 英语 3 = 5 题”
+  const selSubIds = [];
+  chosen.forEach(function (it) { if (selSubIds.indexOf(it.subjectId) < 0) selSubIds.push(it.subjectId); });
+  let breakdown = '';
+  if (selSubIds.length > 1) {
+    breakdown = '已选：' + selSubIds.map(function (id) {
+      const s = getSubject(id);
+      const n = chosen.filter(function (it) { return it.subjectId === id; }).length;
+      return shortName(s ? s.name : id) + ' ' + n;
+    }).join(' + ') + ' = ' + selCount + ' 题';
+  }
+
+  let html = '';
+  html += '<header class="topbar">'
+    + '<button class="btn btn-mini" data-act="nav" data-to="#/settings">‹ 返回</button>'
+    + '<div class="topbar-title">AI 复盘</div>'
+    + '<span class="ai-status ' + (ready ? 'ok' : 'warn') + '">' + (ready ? '已就绪' : '未配置') + '</span>'
+    + '</header>';
+
+  if (!ready) {
+    html += '<section class="section"><button type="button" class="ai-cfgbar" data-act="ai-open-cfg">'
+      + '<span>AI 复盘尚未就绪：' + esc(missing.join('，')) + '。点这里展开接口配置</span><span>›</span></button></section>';
+  }
+
+  html += '<section class="section">'
+    + '<details class="card ai-cfg" id="ai-cfg" data-ai-dd="cfg"' + (cfgOpen ? ' open' : '') + '>'
+    + '<summary><span>接口配置</span><span class="muted small">' + esc(cfg.model) + (cfg.apiKey ? ' · 已填 Key' : ' · 未填 Key') + '</span></summary>'
+    + '<div class="kv"><span class="kv-k">启用 AI 复盘</span><label class="switch"><input type="checkbox" data-aicfg="enabled"' + (cfg.enabled ? ' checked' : '') + '><i></i></label></div>'
+    + '<div class="flabel">Base URL</div>'
+    + '<input class="input" data-aicfg="baseUrl" value="' + esc(cfg.baseUrl) + '" placeholder="https://api.deepseek.com/v1" autocapitalize="off" autocomplete="off" spellcheck="false">'
+    + '<div class="flabel">API Key</div>'
+    + '<input class="input" type="password" data-aicfg="apiKey" value="' + esc(cfg.apiKey) + '" placeholder="sk-..." autocomplete="off" autocapitalize="off" spellcheck="false">'
+    + '<div class="flabel">模型名</div>'
+    + '<input class="input" data-aicfg="model" value="' + esc(cfg.model) + '" placeholder="deepseek-chat" autocapitalize="off" autocomplete="off" spellcheck="false">'
+    + '<div class="notice">API Key 只保存在本机浏览器；只有点「确认发送」时才会向这个 Base URL 发一次请求。Key 只放在请求头里，不进地址栏、不写日志、导出备份时会被剔除。</div>'
+    + '</details></section>';
+
+  html += '<section class="section">'
+    + '<div class="sec-head"><h2>① 选学科（可多选）</h2><span class="muted">' + (hasSubs ? '已选 ' + st.subjectIds.length + ' 个' : '') + '</span></div>'
+    + '<div class="chips">'
+    + S.subjects.map(function (s) {
+      return '<button type="button" class="chip' + (st.subjectIds.indexOf(s.id) >= 0 ? ' is-on' : '') + '" data-act="ai-sub" data-id="' + s.id + '">' + esc(shortName(s.name)) + '</button>';
+    }).join('')
+    + '</div>'
+    + '<div class="hint">' + (hasSubs ? '可继续加选学科；取消学科不会丢掉已勾选的题目。' : '先选一个或多个学科，下面才会出现筛选与题目列表。') + '</div>'
+    + '</section>';
+
+  if (!hasSubs) {
+    return html + '<section class="section"><div class="card empty">还没选学科。<br>选好后这里会出现筛选、题目列表和打包预览。</div></section>';
+  }
+
+  html += '<section class="section">'
+    + '<div class="sec-head"><h2>② 筛选</h2><button type="button" class="link-btn" data-act="ai-reset-filter">重置筛选</button></div>'
+    + '<div class="card">'
+    + '<div class="date-row">'
+    + '<div><div class="flabel">开始日期</div><input class="input" type="date" data-ai-filter="from" value="' + esc(st.from) + '"></div>'
+    + '<div><div class="flabel">结束日期</div><input class="input" type="date" data-ai-filter="to" value="' + esc(st.to) + '"></div>'
+    + '</div>'
+    + '<div class="flabel">关键词（按题干文字过滤）</div>'
+    + '<input class="input" id="ai-keyword" data-ai-filter="keyword" value="' + esc(st.keyword) + '" placeholder="如：积分 / derive" autocapitalize="off" autocomplete="off" spellcheck="false">'
+    + '<div class="kv"><span class="kv-k">仅显示未发送过的</span><label class="switch"><input type="checkbox" data-ai-filter="onlyUnsent"' + (st.onlyUnsent ? ' checked' : '') + '><i></i></label></div>'
+    + '<div class="hint" id="ai-count">' + esc(aiCountText(st, filtered)) + '</div>'
+    + (breakdown ? '<div class="hint">' + esc(breakdown) + '</div>' : '')
+    + (badRange ? '<div class="hint warn-text">开始日期晚于结束日期，筛不出题目。</div>' : '')
+    + '<div class="btn-row">'
+    + '<button type="button" class="btn btn-ghost btn-sm" id="ai-selall-btn" data-act="ai-sel-all">全选筛出（' + filtered + '）</button>'
+    + '<button type="button" class="btn btn-ghost btn-sm" data-act="ai-clear">清空勾选</button>'
+    + '</div></div></section>';
+
+  html += '<section class="section">'
+    + '<div class="sec-head"><h2>③ 题目列表</h2><span class="muted" id="ai-list-count">' + filtered + ' 题</span></div>'
+    + '<div id="ai-list">' + aiListHTML(st, groups) + '</div>'
+    + '</section>';
+
+  html += '<section class="section">'
+    + '<details class="card ai-preview" id="ai-preview" data-ai-dd="preview"' + (st.previewOpen ? ' open' : '') + '>'
+    + '<summary><span>④ 打包预览</span><span class="muted small" id="ai-token">已选 ' + selCount + ' 题 · 预估 ~' + tokens + ' token</span></summary>'
+    + '<pre class="md-box" id="ai-md">' + esc(pack) + '</pre>'
+    + '</details>'
+    + '<div class="btn-row">'
+    + '<button type="button" class="btn btn-primary btn-lg" id="ai-send-btn" data-act="ai-send"' + ((!selCount || st.sending) ? ' disabled' : '') + '>'
+    + (st.sending ? '发送中…（最长 ' + Math.round(APP.aiTimeoutMs / 1000) + ' 秒）' : '确认发送给 DeepSeek')
+    + '</button>'
+    + '</div>'
+    + '<div class="btn-row"><button type="button" class="btn btn-ghost" data-act="ai-cancel"' + (st.sending ? ' disabled' : '') + '>取消（清空勾选与结果）</button></div>'
+    + (ready ? '' : '<div class="hint">发送前请先在上方「接口配置」启用并填写 API Key。</div>')
+    + (selCount === 0 ? '<div class="hint">勾选题目后，这里会显示打包预览与发送按钮。</div>' : '')
+    + '</section>';
+
+  if (st.result) {
+    const res = st.result;
+    html += '<section class="section"><div class="card ai-result ' + (res.ok ? 'ok' : 'err') + '" id="ai-result">'
+      + '<div class="ai-result-h">' + (res.ok ? 'AI 回复（DeepSeek）' : '发送失败') + '</div>'
+      + '<div class="hint">批次 ' + esc(res.batchId) + ' · ' + res.count + ' 题 · ' + esc(String(res.at || '').slice(0, 16).replace('T', ' ')) + '</div>'
+      + (res.ok
+        ? '<div class="ai-reply">' + esc(res.text) + '</div><div class="hint">本次回复不保存，离开页面或刷新后不可查看；每批次独立分析，不带上下文。</div>'
+        : '<div class="ai-errmsg">' + esc(res.error) + '</div><div class="hint">未自动重试，也未标记为已发送；可调整后重新点「确认发送」。</div>')
+      + '</div></section>';
+  }
+
+  html += '<section class="section">'
+    + '<details class="card ai-hist" id="ai-hist" data-ai-dd="hist"' + (st.histOpen ? ' open' : '') + '>'
+    + '<summary><span>最近发送</span><span class="muted small">' + batches.length + ' 条（最多保留 ' + APP.aiBatchLimit + ' 条）</span></summary>'
+    + (hist.length ? hist.map(aiHistRow).join('') : '<div class="hint">还没有发送记录。</div>')
+    + '</details></section>';
+
+  return html;
+}
+
+async function aiSend() {
+  const st = S.ai;
+  if (!st || st.sending) return;
+  const cfg = Store.getAiConfig();
+  if (!aiCfgReady(cfg)) {
+    st.cfgOpen = true;
+    toast(!cfg.enabled ? 'AI 复盘未启用：先展开「接口配置」打开启用开关' : '还没填 API Key：先展开「接口配置」填写', 3400);
+    render();
+    return;
+  }
+  const chosenAll = aiSelectedItems(st);
+  if (!chosenAll.length) { toast('先勾选至少一道题'); return; }
+
+  /* ---------- 1. 纯图片题：题干为空且有题目主图，送入本地 OCR ---------- */
+  const needOcr = chosenAll.filter(function (it) {
+    return it.template === 'mistake' && it.imageKey && !aiFlat(it.stem);
+  });
+
+  st.sending = true;
+  st.result = null;
+  st.leaving = false;
+  st.abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  render();
+
+  let ocrFails = 0;
+  const failedMap = {};
+  const signal = st.abort ? st.abort.signal : null;
+  const setSendBtn = function (txt) {
+    const b = document.getElementById('ai-send-btn');
+    if (b) b.textContent = txt;
+  };
+
+  if (needOcr.length) {
+    const todo = needOcr.filter(function (it) { return !(aiFlat(it.ocrStem) && it.ocrAt); });
+    const totalN = needOcr.length;
+    let done = totalN - todo.length;
+    try {
+      if (todo.length) {
+        setSendBtn('加载识别模型…');
+        let reminded = false;
+        await ocrEnsureEngine(function (pct) {
+          setSendBtn('加载识别模型 ' + pct + '%');
+          if (!reminded) {
+            reminded = true;
+            toast('首次使用需加载本地 OCR 模型（约 119MB，只加载一次），请稍候…', 4200);
+          }
+        }, APP.ocrInitTimeoutMs);
+        for (let i = 0; i < todo.length; i++) {
+          const it = todo[i];
+          if ((signal && signal.aborted) || st.leaving) throw ocrAbortError();
+          done++;
+          setSendBtn('识别图片中 ' + done + '/' + totalN + '…');
+          try {
+            const res = await ocrRecognizeItemTimed(it, signal);
+            const md = String((res && res.markdown) || '').trim();
+            if (!md) throw new Error('未识别到文字');
+            it.ocrStem = md;
+            it.ocrAt = nowLocalISO();
+          } catch (e) {
+            if (e && e.name === 'AbortError') throw e;
+            ocrFails++;
+            failedMap[it.id] = (e && e.message) || '识别失败';
+            console.error('[OCR] 识别失败 ' + it.id + '：', e);
+          }
+        }
+        saveItems();
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        st.sending = false;
+        st.abort = null;
+        if (S.ai === st) render();
+        return;
+      }
+      /* 引擎整体不可用（file:// / Worker 被禁 / 模型 404 等）：全部纯图片题标记失败，继续弹确认 */
+      const msg = (e && e.message) || '本地 OCR 引擎加载失败';
+      console.error('[OCR] 引擎不可用：', e);
+      for (let i = 0; i < todo.length; i++) {
+        if (!failedMap[todo[i].id]) {
+          ocrFails++;
+          failedMap[todo[i].id] = msg;
+        }
+      }
+      toast('本地 OCR 引擎加载失败：' + msg + '（可在确认界面手动填写，留空按 [图片题] 发送）', 5200);
+    }
+    if (ocrFails) toast(ocrFails + ' 题图片识别失败，请在确认界面检查（留空按 [图片题] 发送）', 4600);
+  }
+
+  /* ---------- 2. 确认界面（仅当本次存在纯图片题） ---------- */
+  let excluded = {};
+  if (needOcr.length) {
+    if (!S.ai || S.ai !== st || st.leaving) return;
+    const cfRes = await aiConfirmOpen(st, needOcr, failedMap);
+    if (!cfRes || cfRes.action !== 'ok') {
+      if (S.ai === st) {
+        st.sending = false;
+        st.abort = null;
+        render();
+      }
+      return;
+    }
+    excluded = cfRes.excluded || {};
+  } else if (signal && signal.aborted) {
+    st.sending = false;
+    st.abort = null;
+    if (S.ai === st) render();
+    return;
+  }
+  if (!S.ai || S.ai !== st || st.leaving) return;
+
+  /* ---------- 3. 影子 selected：排除确认界面里取消勾选的题，原 st.selected 不动 ---------- */
+  const shadowSelected = {};
+  Object.keys(st.selected).forEach(function (id) {
+    if (st.selected[id] && !excluded[id]) shadowSelected[id] = true;
+  });
+  const shadow = Object.assign({}, st, { selected: shadowSelected });
+  const chosen = aiSelectedItems(shadow);
+  if (!chosen.length) {
+    st.sending = false;
+    st.abort = null;
+    if (S.ai === st) render();
+    toast('未选择任何题目，未发送', 2800);
+    return;
+  }
+
+  const text = aiPackText(shadow);
+  if (text.indexOf('data:image') >= 0) {
+    st.sending = false;
+    st.abort = null;
+    if (S.ai === st) render();
+    toast('打包文本异常（含图片数据），已拒绝发送', 4200);
+    return;
+  }
+
+  if (S.ai === st) render();   // 按钮文案恢复为「发送中…」（OCR 进度阶段到此结束）
+
+  const batchId = uid('ab');
+  const at = nowLocalISO();
+  const subjectIds = [];
+  chosen.forEach(function (it) { if (subjectIds.indexOf(it.subjectId) < 0) subjectIds.push(it.subjectId); });
+  const itemIds = chosen.map(function (it) { return it.id; });
+
+  if (!st.abort) st.abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+
+  let status = 'failed';
+  let errorMsg = '';
+  let reply = '';
+  let timer = null;
+  try {
+    if (!st.abort) throw new Error('当前浏览器不支持 AbortController，已取消发送');
+    timer = setTimeout(function () { try { st.abort.abort(); } catch (e) { /* ignore */ } }, APP.aiTimeoutMs);
+    const res = await fetch(aiEndpoint(cfg.baseUrl), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + cfg.apiKey
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        stream: false,
+        messages: [
+          { role: 'system', content: AI_SYSTEM_PROMPT },
+          { role: 'user', content: text }
+        ]
+      }),
+      signal: st.abort.signal
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e2) { data = null; }
+    if (!res.ok) {
+      const m = data && data.error && data.error.message ? data.error.message : (res.status + ' ' + (res.statusText || '请求失败'));
+      throw new Error(m);
+    }
+    const content = data && data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : '';
+    if (typeof content !== 'string' || !content.trim()) throw new Error('返回格式异常：缺少 choices[0].message.content');
+    reply = content;
+    status = 'success';
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      errorMsg = st.leaving ? '已取消（离开页面）' : '请求超时（' + Math.round(APP.aiTimeoutMs / 1000) + ' 秒）';
+    } else {
+      errorMsg = (e && e.message) ? e.message : '请求失败';
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const batches = Store.getAiBatches();
+  batches.push({
+    id: batchId,
+    at: at,
+    subjectIds: subjectIds,
+    itemIds: itemIds,
+    status: status,
+    error: status === 'success' ? '' : String(errorMsg).slice(0, 300),
+    model: cfg.model
+  });
+  Store.saveAiBatches(batches);
+
+  if (status === 'success') {
+    const now = nowLocalISO();
+    chosen.forEach(function (it) { it.lastSentAt = now; });
+    saveItems();
+  }
+
+  st.sending = false;
+  st.abort = null;
+  st.result = status === 'success'
+    ? { ok: true, batchId: batchId, at: at, count: itemIds.length, text: reply }
+    : { ok: false, batchId: batchId, at: at, count: itemIds.length, error: errorMsg };
+
+  if (S.ai === st) {
+    render();
+    const el = document.getElementById('ai-result');
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e3) { /* ignore */ } }
+    if (status === 'success') toast('AI 回复已返回，共 ' + itemIds.length + ' 题', 2600);
+    else toast('发送失败：' + String(errorMsg).slice(0, 60), 4200);
+  } else if (status === 'success') {
+    toast('上一批 AI 分析已完成；回复未保存，记录已写入「最近发送」', 3000);
+  }
+}
+
+/* =========================================================
+ * 识别结果确认模态（仅当本次存在纯图片题时弹出）
+ * ========================================================= */
+function aiConfirmCounts(cf) {
+  let m = 0;
+  cf.ids.forEach(function (id) { if (cf.checked[id]) m++; });
+  return { n: cf.ids.length, m: m, k: cf.ids.length - m };
+}
+
+function aiConfirmRefresh(st) {
+  const cf = st && st.confirm;
+  if (!cf || cf.closed) return;
+  const c = aiConfirmCounts(cf);
+  const sub = document.getElementById('ai-cf-sub');
+  if (sub) sub.textContent = '已识别 ' + c.n + ' 题 · 已确认 ' + c.m + ' 题 · 跳过 ' + c.k + ' 题';
+  const ok = document.getElementById('ai-cf-ok');
+  if (ok) {
+    ok.textContent = '确认发送 ' + c.m + ' 题';
+    ok.disabled = !!cf.anyBusy;
+  }
+}
+
+function aiConfirmOpen(st, items, failedMap) {
+  return new Promise(function (resolve) {
+    const cf = {
+      ids: items.map(function (it) { return it.id; }),
+      checked: {}, draft: {}, orig: {}, dirty: {}, failed: Object.assign({}, failedMap || {}),
+      busy: {}, anyBusy: false, closed: false, resolve: resolve
+    };
+    items.forEach(function (it) {
+      cf.checked[it.id] = true;
+      const v = String(it.ocrStem || '');
+      cf.draft[it.id] = v;
+      cf.orig[it.id] = v;
+    });
+    st.confirm = cf;
+    const cards = items.map(function (it) {
+      const id = it.id;
+      const fail = cf.failed[id] ? String(cf.failed[id]) : '';
+      return '<div class="ai-cf-card" data-cf-card="' + esc(id) + '">'
+        + '<label class="ai-cf-check"><input type="checkbox" data-cf-use="' + esc(id) + '" checked><span>上传此题</span></label>'
+        + (it.imageKey ? '<div class="ai-cf-thumb"><img data-image-key="' + esc(it.imageKey) + '" alt="原图缩略图"></div>' : '')
+        + '<textarea class="ai-cf-ta" data-cf-text="' + esc(id) + '" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="识别结果（LaTeX 源码），可直接修改；留空则按 [图片题] 发送">' + esc(cf.draft[id]) + '</textarea>'
+        + '<div class="ai-cf-card-foot">'
+        + '<button type="button" class="mini-btn" data-act="ai-cf-re" data-id="' + esc(id) + '">重新识别</button>'
+        + '<span class="ai-cf-state' + (fail ? ' err' : '') + '" data-cf-state="' + esc(id) + '">' + (fail ? '识别失败：' + esc(fail) : '已识别') + '</span>'
+        + '</div></div>';
+    }).join('');
+    const wrap = document.createElement('div');
+    wrap.id = 'ai-cf';
+    wrap.className = 'ai-cf-mask';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'ai-cf-title');
+    wrap.innerHTML = '<div class="ai-cf-panel">'
+      + '<div class="ai-cf-head"><div class="ai-cf-title" id="ai-cf-title">识别结果确认</div><div class="ai-cf-sub" id="ai-cf-sub"></div></div>'
+      + '<div class="ai-cf-body" id="ai-cf-body">' + cards + '</div>'
+      + '<div class="ai-cf-foot"><div class="ai-cf-foot-l">'
+      + '<button type="button" class="mini-btn" data-act="ai-cf-all">全选</button>'
+      + '<button type="button" class="mini-btn" data-act="ai-cf-none">全不选</button></div>'
+      + '<div class="ai-cf-foot-r"><button type="button" class="btn btn-ghost btn-sm" data-act="ai-cf-cancel">取消</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" data-act="ai-cf-ok" id="ai-cf-ok">确认发送 0 题</button></div></div></div>';
+    const old = document.getElementById('ai-cf');
+    if (old) old.remove();
+    document.body.appendChild(wrap);
+    document.body.classList.add('ai-cf-lock');
+    hydrateImages(wrap);
+    aiConfirmRefresh(st);
+  });
+}
+
+function aiConfirmClose(st, result) {
+  if (!st || !st.confirm) return;
+  const cf = st.confirm;
+  if (cf.closed) return;
+  cf.closed = true;
+  const el = document.getElementById('ai-cf');
+  if (el) el.remove();
+  document.body.classList.remove('ai-cf-lock');
+  st.confirm = null;
+  if (cf.resolve) cf.resolve(result || { action: 'cancel' });
+}
+
+function aiConfirmCancel(st) {
+  const cf = st && st.confirm;
+  if (!cf || cf.closed) return;
+  let dirty = false;
+  cf.ids.forEach(function (id) { if (cf.dirty[id]) dirty = true; });
+  if (dirty) {
+    let ok = false;
+    try {
+      ok = window.confirm('识别结果有改动，取消后这些修改不会保存（已识别的缓存仍保留）。确定取消本次发送吗？');
+    } catch (e) { ok = false; }
+    if (!ok) return;
+  }
+  aiConfirmClose(st, { action: 'cancel' });
+}
+
+function aiConfirmOk(st) {
+  const cf = st && st.confirm;
+  if (!cf || cf.closed || cf.anyBusy) return;
+  const c = aiConfirmCounts(cf);
+  const chosenAll = aiSelectedItems(st);
+  const handCount = chosenAll.filter(function (it) { return cf.ids.indexOf(it.id) < 0; }).length;
+  if (c.m + handCount === 0) {
+    toast('未选择任何题目，未发送', 2800);
+    return;
+  }
+  /* 把勾选题的编辑结果写回 ocrStem；取消勾选的不动 */
+  let changed = false;
+  cf.ids.forEach(function (id) {
+    if (!cf.checked[id]) return;
+    const item = S.items.filter(function (it) { return it.id === id; })[0];
+    if (!item) return;
+    const val = String(cf.draft[id] == null ? '' : cf.draft[id]).replace(/^\s+|\s+$/g, '');
+    if (val !== String(cf.orig[id] || '')) {
+      item.ocrStem = val;
+      item.ocrAt = nowLocalISO();
+      changed = true;
+    }
+  });
+  if (changed) saveItems();
+  const excluded = {};
+  cf.ids.forEach(function (id) { if (!cf.checked[id]) excluded[id] = true; });
+  aiConfirmClose(st, { action: 'ok', excluded: excluded });
+}
+
+async function aiConfirmRe(st, id) {
+  const cf = st && st.confirm;
+  if (!cf || cf.closed || cf.anyBusy) return;
+  const item = S.items.filter(function (it) { return it.id === id; })[0];
+  if (!item) return;
+  cf.anyBusy = true;
+  cf.busy[id] = true;
+  const root = document.getElementById('ai-cf');
+  const card = root ? root.querySelector('[data-cf-card="' + id + '"]') : null;
+  const stateEl = card ? card.querySelector('[data-cf-state]') : null;
+  if (root) $$('[data-act="ai-cf-re"]', root).forEach(function (b) { b.disabled = true; b.textContent = '重新识别'; });
+  const reBtn = card ? card.querySelector('[data-act="ai-cf-re"]') : null;
+  if (reBtn) { reBtn.disabled = true; reBtn.textContent = '识别中…'; }
+  if (stateEl) { stateEl.className = 'ai-cf-state'; stateEl.textContent = '识别中…'; }
+  aiConfirmRefresh(st);
+  const cfRef = cf;
+  try {
+    await ocrEnsureEngine(function (pct) {
+      if (!cfRef.closed && S.ai === st && st.confirm === cfRef && stateEl) stateEl.textContent = '加载识别模型 ' + pct + '%';
+    }, APP.ocrInitTimeoutMs);
+    const res = await ocrRecognizeItemTimed(item, st.abort ? st.abort.signal : null);
+    const md = String((res && res.markdown) || '').trim();
+    if (!md) throw new Error('未识别到文字');
+    if (cfRef.closed || !S.ai || S.ai !== st || st.confirm !== cfRef) return;  // 已取消：丢弃在途结果
+    item.ocrStem = md;
+    item.ocrAt = nowLocalISO();
+    saveItems();
+    cfRef.draft[id] = md;
+    cfRef.orig[id] = md;
+    cfRef.dirty[id] = false;
+    delete cfRef.failed[id];
+    const ta = card ? card.querySelector('[data-cf-text]') : null;
+    if (ta) ta.value = md;
+    if (stateEl) { stateEl.className = 'ai-cf-state'; stateEl.textContent = '已重新识别'; }
+    toast('重新识别完成', 1800);
+  } catch (e) {
+    if (e && e.name === 'AbortError') { /* 离开页面 / 取消，不提示 */ }
+    else {
+      const msg = (e && e.message) || '识别失败';
+      console.error('[OCR] 重新识别失败 ' + id + '：', e);
+      if (!cfRef.closed && S.ai === st && st.confirm === cfRef) {
+        if (stateEl) { stateEl.className = 'ai-cf-state err'; stateEl.textContent = '重新识别失败：' + msg + '（已保留原内容）'; }
+        toast('重新识别失败：' + msg + '（已保留原内容）', 3600);
+      }
+    }
+  } finally {
+    delete cfRef.busy[id];
+    cfRef.anyBusy = false;
+    if (!cfRef.closed && S.ai === st && st.confirm === cfRef) {
+      const r2 = document.getElementById('ai-cf');
+      if (r2) $$('[data-act="ai-cf-re"]', r2).forEach(function (b) { b.disabled = false; b.textContent = '重新识别'; });
+      aiConfirmRefresh(st);
+    }
+  }
+}
+
+/* =========================================================
+ * 提醒
+ * ========================================================= */
+function dueSentence() {
+  const t = Review.today();
+  const segs = [];
+  let total = 0;
+  let totalSec = 0;
+  S.subjects.forEach(function (s) {
+    const due = S.items.filter(function (i) { return i.subjectId === s.id && Review.isDue(i, t); });
+    if (!due.length) return;
+    total += due.length;
+    const tpl = templateOf(s);
+    const parts = [];
+    tpl.pools.forEach(function (p) {
+      const n = due.filter(function (i) { return !p.test || p.test(i); }).length;
+      if (n) {
+        parts.push(n + ' ' + p.unit + p.noun);
+        totalSec += n * (Review.avgDwellMs(p.key, S.logs) / 1000);
+      }
+    });
+    segs.push(shortName(s.name) + ' ' + parts.join('、'));
+  });
+  if (!total) return { total: 0, text: '今天没有到期的卡片，可以整理一下新错题。' };
+  return {
+    total: total,
+    text: '今天有 ' + total + ' 项待回顾：' + segs.join('；') + '。点此开始' + Review.fmtSeconds(totalSec) + '的回顾。'
+  };
+}
+
+function checkReminder() {
+  const s = S.settings;
+  if (!s || !s.remindTime) return;
+  const today = Review.today();
+  if (s.lastRemindDate === today) return;
+
+  const now = new Date();
+  const hm = String(s.remindTime).split(':');
+  const targetMin = (parseInt(hm[0], 10) || 0) * 60 + (parseInt(hm[1], 10) || 0);
+  if (now.getHours() * 60 + now.getMinutes() < targetMin) return;
+
+  const info = dueSentence();
+  if (!info.total) return;
+
+  s.lastRemindDate = today;
+  Store.saveSettings(s);
+  S.banner = info.text;
+  renderBanner();
+
+  if (s.notifyOn && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification('错题回顾助手', { body: info.text, tag: 'mra-remind' });
+      n.onclick = function () { window.focus(); nav('#/review-center'); n.close(); };
+    } catch (e) { /* ignore */ }
+  }
+}
+
+function renderBanner() {
+  const el = document.getElementById('banner');
+  if (!el) return;
+  if (!S.banner) { el.innerHTML = ''; el.className = 'banner-slot'; return; }
+  el.className = 'banner-slot on';
+  el.innerHTML = '<div class="banner" data-act="banner-go">'
+    + '<div class="banner-text">' + esc(S.banner) + '</div>'
+    + '<button class="banner-x" data-act="dismiss-banner" aria-label="关闭">×</button>'
+    + '</div>';
+}
+
+/* =========================================================
+ * 事件
+ * ========================================================= */
+function onClick(e) {
+  const el = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!el) return;
+  const act = el.dataset.act;
+
+  // 卡片翻面：整个卡片区域可点
+  if (act === 'flip') { flipCard(e); return; }
+
+  switch (act) {
+    case 'nav': {
+      const sub = el.dataset.subject;
+      if (sub && sub !== S.subjectId) {
+        S.subjectId = sub;
+        S.settings.currentSubjectId = sub;
+        Store.saveSettings(S.settings);
+        S.card = null;
+      }
+      nav(el.dataset.to);
+      break;
+    }
+    case 'back':
+      if (history.length > 1) history.back();
+      else nav('#/home');
+      break;
+    case 'switch-subject':
+      S.subjectId = el.dataset.id;
+      S.settings.currentSubjectId = S.subjectId;
+      Store.saveSettings(S.settings);
+      if (S.route.name === 'add') S.form = null;
+      S.card = null;
+      render();
+      break;
+    case 'chip': {
+      if (!S.form) break;
+      S.form.data[el.dataset.field] = el.dataset.value;
+      rerenderFields();
+      break;
+    }
+    case 'card-chip': {
+      if (!S.card) break;
+      const v = el.dataset.value;
+      S.card.errorReason = v;
+      const group = el.closest('.chips');
+      if (group) $$('.chip', group).forEach(function (c) { c.classList.toggle('is-on', c === el); });
+      const inp = document.getElementById('card-reason');
+      if (inp) inp.value = v;
+      break;
+    }
+    case 'remove-field-image': removeFieldImage(el.dataset.field); break;
+    case 'storage-diag': runDiagnostics(); break;
+    case 'copy-diag': copyDiag(); break;
+    case 'remove-image':
+      if (!S.form) break;
+      S.form.imageBlob = null;
+      S.form.imageRemoved = true;
+      S.form.data.imageKey = '';
+      if (S.form.previewUrl) { URL.revokeObjectURL(S.form.previewUrl); S.form.previewUrl = ''; }
+      rerenderFields();
+      break;
+    case 'save-item': saveItem(); break;
+    case 'start': startSession(el.dataset.pool, null); break;
+    case 'start-count': {
+      const n = parseInt((document.getElementById('start-count') || {}).value, 10);
+      startSession(el.dataset.pool, n > 0 ? n : null);
+      break;
+    }
+    case 'start-min': {
+      const m = parseInt((document.getElementById('start-min') || {}).value, 10);
+      const avg = Review.avgDwellMs(el.dataset.pool, S.logs) / 1000;
+      const n = Math.max(1, Math.floor((m || 10) * 60 / Math.max(5, avg)));
+      startSession(el.dataset.pool, n);
+      break;
+    }
+    case 'rate': rateCard(el.dataset.result); break;
+    case 'save-sentence': {
+      const c = S.card;
+      if (!c) break;
+      const item = c.queue[c.idx];
+      const ta = document.getElementById('my-sentence');
+      if (item && ta) {
+        item.mySentence = ta.value.trim();
+        saveItems();
+        toast('仿写已保存');
+      }
+      break;
+    }
+    case 'exit-cards':
+      S.card = null;
+      nav('#/review-center');
+      break;
+    case 'delete-item': deleteItem(el.dataset.id); break;
+    case 'calc-plan': {
+      const n = parseInt((document.getElementById('plan-count') || {}).value, 10) || 1;
+      const total = S.items.filter(function (i) { return Review.isDue(i, Review.today()); }).length;
+      const out = document.getElementById('plan-days');
+      if (out) out.textContent = Math.ceil(total / n) || 0;
+      break;
+    }
+    case 'add-subject': addSubject(); break;
+    case 'del-subject': delSubject(el.dataset.id); break;
+    case 'ai-sub': {
+      const st = aiEnsureState();
+      const id = el.dataset.id;
+      const i = st.subjectIds.indexOf(id);
+      if (i >= 0) st.subjectIds.splice(i, 1); else st.subjectIds.push(id);
+      render();
+      break;
+    }
+    case 'ai-reset-filter': {
+      const st = aiEnsureState();
+      st.from = ''; st.to = ''; st.keyword = ''; st.onlyUnsent = false;
+      render();
+      break;
+    }
+    case 'ai-sel-all': {
+      const st = aiEnsureState();
+      aiFilteredGroups(st).forEach(function (g) {
+        g.items.forEach(function (it) { st.selected[it.id] = true; });
+      });
+      if (aiSelectedItems(st).length > 0 && !st.previewAutoOpened) { st.previewAutoOpened = true; st.previewOpen = true; }
+      render();
+      break;
+    }
+    case 'ai-clear': {
+      const st = aiEnsureState();
+      st.selected = {}; st.previewAutoOpened = false; st.previewOpen = false;
+      render();
+      break;
+    }
+    case 'ai-cancel': {
+      const st = aiEnsureState();
+      if (st.sending) break;
+      st.selected = {}; st.previewAutoOpened = false; st.previewOpen = false; st.result = null;
+      render();
+      toast('已取消，未发送任何内容', 2000);
+      break;
+    }
+    case 'ai-cf-re': aiConfirmRe(S.ai, el.dataset.id); break;
+    case 'ai-cf-all':
+    case 'ai-cf-none': {
+      const st = S.ai;
+      if (!st || !st.confirm || st.confirm.closed || st.confirm.anyBusy) break;
+      const on = act === 'ai-cf-all';
+      st.confirm.ids.forEach(function (id) { st.confirm.checked[id] = on; });
+      const root = document.getElementById('ai-cf');
+      if (root) $$('[data-cf-use]', root).forEach(function (cb) {
+        cb.checked = on;
+        const card = cb.closest ? cb.closest('.ai-cf-card') : null;
+        if (card) card.classList.toggle('is-off', !on);
+      });
+      aiConfirmRefresh(st);
+      break;
+    }
+    case 'ai-cf-cancel': if (S.ai) aiConfirmCancel(S.ai); break;
+    case 'ai-cf-ok': if (S.ai) aiConfirmOk(S.ai); break;
+    case 'ai-send': aiSend(); break;
+    case 'ai-open-cfg': {
+      const st = aiEnsureState();
+      st.cfgOpen = true;
+      render();
+      const cfgEl = document.getElementById('ai-cfg');
+      if (cfgEl && cfgEl.scrollIntoView) { try { cfgEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ } }
+      break;
+    }
+    case 'export': doExport(); break;
+    case 'import': {
+      const inp = document.getElementById('import-file');
+      if (inp) inp.click();
+      break;
+    }
+    case 'clear-all': clearAll(); break;
+    case 'banner-go': nav('#/review-center'); break;
+    case 'dismiss-banner': S.banner = ''; renderBanner(); break;
+  }
+}
+
+function onInput(e) {
+  const t = e.target;
+  if (!t) return;
+  if (t.dataset && t.dataset.cfText !== undefined) {
+    const st = S.ai;
+    if (!st || !st.confirm || st.confirm.closed) return;
+    const id = t.dataset.cfText;
+    st.confirm.draft[id] = t.value;
+    st.confirm.dirty[id] = (t.value !== st.confirm.orig[id]);
+    return;
+  }
+  if (t.id === 'ai-keyword') {
+    const st = S.ai;
+    if (st) { st.keyword = t.value; aiRefreshList(); }
+    return;
+  }
+  if (t.dataset && t.dataset.field && S.form) {
+    S.form.data[t.dataset.field] = t.value;
+  }
+  if (t.id === 'card-reason' && S.card) {
+    S.card.errorReason = t.value;
+    const group = document.querySelector('.chips[data-chip-group="error"]');
+    if (group) $$('.chip', group).forEach(function (c) { c.classList.toggle('is-on', c.dataset.value === t.value); });
+  }
+}
+
+function onChange(e) {
+  const t = e.target;
+  if (!t) return;
+  if (t.id === 'img-input') { handleImagePick(t.files && t.files[0]); return; }
+  if (t.dataset && t.dataset.fieldImg) { handleFieldImagePick(t.dataset.fieldImg, t.files && t.files[0]); return; }
+  if (t.id === 'import-file') { handleImportFile(t.files && t.files[0]); return; }
+
+  if (t.dataset && t.dataset.setting) {
+    const key = t.dataset.setting;
+    let v = t.type === 'checkbox' ? t.checked : t.value;
+    if (key === 'dailyGoalMin') v = Math.max(0, parseInt(v, 10) || 0);
+    S.settings[key] = v;
+    Store.saveSettings(S.settings);
+    if (key === 'notifyOn' && v) requestNotifyPermission();
+    if (key === 'showCardTimer') render();
+    return;
+  }
+  if (t.dataset && t.dataset.aicfg) {
+    const cfg = Store.getAiConfig();
+    cfg[t.dataset.aicfg] = t.type === 'checkbox' ? t.checked : t.value;
+    Store.saveAiConfig(cfg);
+    render();
+    return;
+  }
+  if (t.dataset && t.dataset.aiFilter) {
+    const st = S.ai;
+    if (!st) return;
+    const k = t.dataset.aiFilter;
+    if (k === 'onlyUnsent') st.onlyUnsent = t.checked;
+    else if (k === 'from' || k === 'to') st[k] = t.value || '';
+    else if (k === 'keyword') st.keyword = t.value;
+    if (k === 'keyword') aiRefreshList(); else render();
+    return;
+  }
+  if (t.dataset && t.dataset.aiItem) {
+    const st = S.ai;
+    if (!st) return;
+    const id = t.dataset.aiItem;
+    if (t.checked) st.selected[id] = true; else delete st.selected[id];
+    if (t.checked && !st.previewAutoOpened) { st.previewAutoOpened = true; st.previewOpen = true; }
+    render();
+    return;
+  }
+  if (t.dataset && t.dataset.cfUse !== undefined) {
+    const st = S.ai;
+    if (!st || !st.confirm || st.confirm.closed) return;
+    const id = t.dataset.cfUse;
+    st.confirm.checked[id] = !!t.checked;
+    const card = t.closest ? t.closest('.ai-cf-card') : null;
+    if (card) card.classList.toggle('is-off', !t.checked);
+    aiConfirmRefresh(st);
+    return;
+  }
+}
+
+function onVisibility() {
+  if (S.card) {
+    if (document.hidden) {
+      if (S.card.visibleSince) {
+        S.card.accum += performance.now() - S.card.visibleSince;
+        S.card.visibleSince = 0;
+      }
+    } else if (!S.card.visibleSince) {
+      S.card.visibleSince = performance.now();
+    }
+  }
+  if (!document.hidden) checkReminder();
+}
+
+/* ---------------- 容量检测 ---------------- */
+let QUOTA_NOTE = '';
+let QUOTA_LAST = null;
+async function checkQuota() {
+  try {
+    const est = await Store.estimate();
+    if (!est) return;
+    const note = est.ratio > APP.quotaWarnRatio
+      ? '本地存储已用约 ' + Math.round(est.ratio * 100) + '%，建议先导出备份并清理旧图。' + (est.note ? '（' + est.note + '）' : '')
+      : '';
+    if (note !== QUOTA_LAST) {
+      QUOTA_LAST = note;
+      QUOTA_NOTE = note;
+      if (S.route.name === 'settings') render();
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+function requestNotifyPermission() {
+  if (!('Notification' in window)) { toast('这个浏览器不支持通知'); return; }
+  if (Notification.permission === 'granted') return;
+  if (Notification.permission === 'denied') { toast('通知权限被拒绝了，站内横幅仍然有效'); return; }
+  try {
+    Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') toast('没有拿到通知权限，站内横幅提醒仍然有效');
+    }).catch(function () { toast('通知权限申请失败，站内横幅提醒仍然有效'); });
+  } catch (e) {
+    toast('通知权限申请失败，站内横幅提醒仍然有效');
+  }
+}
+
+/* ---------------- 学科增删 ---------------- */
+function addSubject() {
+  const nameEl = document.getElementById('new-subject-name');
+  const tplEl = document.getElementById('new-subject-template');
+  const reasonEl = document.getElementById('new-subject-reasons');
+  const name = (nameEl.value || '').trim();
+  const tpl = tplEl.value;
+  if (!name) { toast('先给学科起个名字'); return; }
+  if (S.subjects.some(function (s) { return s.name === name; })) { toast('已有同名学科'); return; }
+  const reasons = (reasonEl.value || '').split(/[,，、]/).map(function (s) { return s.trim(); }).filter(Boolean);
+  const id = 'custom-' + Date.now().toString(36);
+  const sub = {
+    id: id,
+    name: name,
+    reviewTemplate: tpl,
+    errorReasonOptions: reasons.length ? reasons : ['概念不清', '粗心', '其他'],
+    custom: true
+  };
+  if (tpl === 'vocabulary') sub.vocabSubTypes = ['word', 'sentence-pattern'];
+  const list = Store.getCustomSubjects();
+  list.push(sub);
+  Store.saveCustomSubjects(list);
+  S.subjects = Store.getSubjects();
+  S.subjectId = id;
+  S.settings.currentSubjectId = id;
+  Store.saveSettings(S.settings);
+  toast('已添加「' + name + '」');
+  render();
+}
+
+function delSubject(id) {
+  const sub = getSubject(id);
+  if (!sub) return;
+  const n = S.items.filter(function (i) { return i.subjectId === id; }).length;
+  if (!confirm('删除学科「' + sub.name + '」？该学科下 ' + n + ' 条记录也会一起删除。')) return;
+  const doomedImages = S.items
+    .filter(function (i) { return i.subjectId === id && i.imageKey; })
+    .map(function (i) { return i.imageKey; });
+  S.items = S.items.filter(function (i) { return i.subjectId !== id; });
+  S.logs = S.logs.filter(function (l) {
+    return S.items.some(function (i) { return i.id === l.itemId; });
+  });
+  saveItems(); saveLogs();
+  doomedImages.forEach(function (key) {
+    Store.deleteImage(key).catch(function () {});
+    IMG_CACHE.delete(key);
+  });
+  const list = Store.getCustomSubjects().filter(function (s) { return s.id !== id; });
+  Store.saveCustomSubjects(list);
+  S.subjects = Store.getSubjects();
+  if (S.subjectId === id) {
+    S.subjectId = S.subjects[0] ? S.subjects[0].id : '';
+    S.settings.currentSubjectId = S.subjectId;
+    Store.saveSettings(S.settings);
+  }
+  toast('已删除学科');
+  render();
+}
+
+/* ---------------- 导出 / 导入 / 清空 ---------------- */
+async function doExport() {
+  try {
+    const bundle = await Store.exportBundle();
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mistake-review-backup-' + Review.today() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1200);
+    toast('已导出 ' + bundle.items.length + ' 条记录、' + Object.keys(bundle.images).length + ' 张图片');
+  } catch (e) {
+    toast('导出失败：' + (e.message || '未知错误'), 4000);
+  }
+}
+
+async function handleImportFile(file) {
+  if (!file) return;
+  if (!confirm('导入会覆盖当前全部数据（条目、复习记录、图片、设置、自定义学科）。确定继续？')) return;
+  try {
+    const text = await file.text();
+    let bundle;
+    try { bundle = JSON.parse(text); } catch (e) { toast('文件不是合法 JSON'); return; }
+    const r = await Store.importBundle(bundle);
+    S.settings = Store.getSettings();
+    S.subjects = Store.getSubjects();
+    S.items = Store.getItems();
+    S.logs = Store.getLogs();
+    S.subjectId = S.settings.currentSubjectId || (S.subjects[0] || {}).id;
+    if (!getSubject(S.subjectId) && S.subjects[0]) S.subjectId = S.subjects[0].id;
+    IMG_CACHE.clear();
+    toast('导入完成：' + r.items + ' 条记录、' + r.images + ' 张图片' + (r.imgFail ? '（' + r.imgFail + ' 张图片失败）' : ''), 4000);
+    nav('#/home');
+  } catch (e) {
+    toast('导入失败：' + (e.message || '未知错误'), 5000);
+  }
+}
+
+async function clearAll() {
+  if (!confirm('清空全部数据？条目、日志、图片、设置都会被删除，无法恢复。')) return;
+  if (!confirm('再确认一次：真的要清空吗？建议先导出备份。')) return;
+  await Store.wipe();
+  IMG_CACHE.clear();
+  S.settings = Store.getSettings();
+  S.subjects = Store.getSubjects();
+  S.items = [];
+  S.logs = [];
+  S.subjectId = S.subjects[0].id;
+  toast('已清空');
+  nav('#/home');
+}
+
+/* ---------------- 启动 ---------------- */
+document.addEventListener('DOMContentLoaded', boot);
+</script>
+<script>
+/* 注册 Service Worker：只在 https / localhost 下生效，失败静默忽略，不影响使用 */
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js').catch(function () { /* 静默忽略 */ });
+  });
+}
+</script>
+</body>
+</html>

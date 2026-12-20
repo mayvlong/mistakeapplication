@@ -787,6 +787,46 @@ body.ai-cf-lock { overflow: hidden; }
   -webkit-overflow-scrolling: touch;
 }
 .ai-reply .katex { font-size: 1.05em; }
+
+/* ===== OCR 确认卡片：预览 + 源码双区 ===== */
+.ai-cf-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7f8fa;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+  max-height: 200px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overflow-wrap: break-word;
+}
+.ai-cf-preview.rich { white-space: normal; }
+.ai-cf-preview.plain { white-space: pre-wrap; word-break: break-word; }
+.ai-cf-preview.is-empty {
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  background: var(--surface-2);
+  border-style: dashed;
+}
+.ai-cf-preview p { margin: .3em 0; }
+.ai-cf-preview p:first-child { margin-top: 0; }
+.ai-cf-preview p:last-child { margin-bottom: 0; }
+.ai-cf-preview ol, .ai-cf-preview ul { margin: .3em 0; padding-left: 1.4em; }
+.ai-cf-preview li { margin: .15em 0; }
+.ai-cf-preview strong { font-weight: 600; }
+.ai-cf-preview .katex { font-size: 1.04em; }
+.ai-cf-preview .katex-display {
+  margin: .45em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+  -webkit-overflow-scrolling: touch;
+}
+.ai-cf-src-label { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.4; }
 </style>
 </head>
 <body>
@@ -3642,27 +3682,32 @@ function aiRenderReply(raw) {
       i++;
     }
 
-    /* 最小 Markdown：先整体转义 HTML，再处理加粗 / 有序列表 / 段落与换行 */
+    /* 最小 Markdown：先整体转义 HTML，再处理加粗 / 有序与无序列表 / 段落与换行 */
     const escaped = esc(out);
     const lines = escaped.split(/\r?\n/);
     const blocks = [];
-    let para = [], list = [];
+    let para = [], listItems = [], listTag = '';
     const flushPara = function () {
       if (!para.length) return;
       blocks.push('<p>' + para.map(aiMarkdownInline).join('<br>') + '</p>');
       para = [];
     };
     const flushList = function () {
-      if (!list.length) return;
-      blocks.push('<ol>' + list.map(function (x) { return '<li>' + aiMarkdownInline(x) + '</li>'; }).join('') + '</ol>');
-      list = [];
+      if (!listItems.length) return;
+      const tag = listTag || 'ol';
+      blocks.push('<' + tag + '>' + listItems.map(function (x) { return '<li>' + aiMarkdownInline(x) + '</li>'; }).join('') + '</' + tag + '>');
+      listItems = []; listTag = '';
     };
     for (let li = 0; li < lines.length; li++) {
       const line = lines[li];
-      const m = line.match(/^\s*\d+[.)]\s+(.*)$/);
-      if (m) {
+      const mOl = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      const mUl = mOl ? null : line.match(/^\s*[-*+]\s+(.*)$/);
+      if (mOl || mUl) {
         flushPara();
-        list.push(m[1]);
+        const tag = mOl ? 'ol' : 'ul';
+        if (listTag && listTag !== tag) flushList();
+        listTag = tag;
+        listItems.push(mOl ? mOl[1] : mUl[1]);
       } else if (!line.trim()) {
         flushList(); flushPara();
       } else {
@@ -4048,6 +4093,62 @@ function aiConfirmCounts(cf) {
   return { n: cf.ids.length, m: m, k: cf.ids.length - m };
 }
 
+function aiConfirmPreviewEmptyText(st, id) {
+  const cf = st && st.confirm;
+  if (!cf) return '';
+  const fail = cf.failed && cf.failed[id];
+  if (fail) return '识别失败：' + String(fail) + '；可在下方手动填写，留空将按 [图片题] 发送';
+  return '未识别到内容，可在下方填写 LaTeX 源码（留空将按 [图片题] 发送）';
+}
+
+/* 只刷新该题的预览区，不重建 textarea/模态，不丢焦点与滚动位置 */
+function aiConfirmUpdatePreview(id) {
+  const st = S.ai;
+  const cf = st && st.confirm;
+  if (!cf || cf.closed) return;
+  const root = document.getElementById('ai-cf');
+  if (!root) return;
+  const card = root.querySelector('[data-cf-card="' + id + '"]');
+  if (!card) return;
+  const box = card.querySelector('[data-cf-preview]');
+  if (!box) return;
+  const raw = String(cf.draft[id] == null ? '' : cf.draft[id]);
+  if (!raw.trim()) {
+    box.className = 'ai-cf-preview is-empty';
+    box.textContent = aiConfirmPreviewEmptyText(st, id);
+    return;
+  }
+  let view;
+  try {
+    view = aiRenderReply(raw);
+  } catch (e) {
+    view = { html: esc(raw), rich: false };
+  }
+  if (!view) view = { html: esc(raw), rich: false };
+  box.className = 'ai-cf-preview' + (view.rich ? ' rich' : ' plain');
+  box.innerHTML = view.html || esc(raw);
+}
+
+function aiConfirmClearPreviewTimers(cf) {
+  if (!cf || !cf.previewTimers) return;
+  Object.keys(cf.previewTimers).forEach(function (k) {
+    clearTimeout(cf.previewTimers[k]);
+    delete cf.previewTimers[k];
+  });
+}
+
+function aiConfirmSchedulePreview(st, id) {
+  const cf = st && st.confirm;
+  if (!cf || cf.closed) return;
+  if (!cf.previewTimers) cf.previewTimers = {};
+  if (cf.previewTimers[id]) clearTimeout(cf.previewTimers[id]);
+  cf.previewTimers[id] = setTimeout(function () {
+    delete cf.previewTimers[id];
+    if (cf.closed || !S.ai || S.ai !== st || S.ai.confirm !== cf) return;
+    aiConfirmUpdatePreview(id);
+  }, 200);
+}
+
 function aiConfirmRefresh(st) {
   const cf = st && st.confirm;
   if (!cf || cf.closed) return;
@@ -4066,7 +4167,8 @@ function aiConfirmOpen(st, items, failedMap) {
     const cf = {
       ids: items.map(function (it) { return it.id; }),
       checked: {}, draft: {}, orig: {}, dirty: {}, failed: Object.assign({}, failedMap || {}),
-      busy: {}, anyBusy: false, closed: false, resolve: resolve
+      busy: {}, anyBusy: false, closed: false, resolve: resolve,
+      previewTimers: {}      // id -> 防抖定时器（仅会话态，不落盘）
     };
     items.forEach(function (it) {
       cf.checked[it.id] = true;
@@ -4081,6 +4183,8 @@ function aiConfirmOpen(st, items, failedMap) {
       return '<div class="ai-cf-card" data-cf-card="' + esc(id) + '">'
         + '<label class="ai-cf-check"><input type="checkbox" data-cf-use="' + esc(id) + '" checked><span>上传此题</span></label>'
         + (it.imageKey ? '<div class="ai-cf-thumb"><img data-image-key="' + esc(it.imageKey) + '" alt="原图缩略图"></div>' : '')
+        + '<div class="ai-cf-preview is-empty" data-cf-preview="' + esc(id) + '" aria-live="polite"></div>'
+        + '<div class="ai-cf-src-label">LaTeX 源码（可编辑，留空按 [图片题] 发送）</div>'
         + '<textarea class="ai-cf-ta" data-cf-text="' + esc(id) + '" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="识别结果（LaTeX 源码），可直接修改；留空则按 [图片题] 发送">' + esc(cf.draft[id]) + '</textarea>'
         + '<div class="ai-cf-card-foot">'
         + '<button type="button" class="mini-btn" data-act="ai-cf-re" data-id="' + esc(id) + '">重新识别</button>'
@@ -4106,6 +4210,7 @@ function aiConfirmOpen(st, items, failedMap) {
     document.body.appendChild(wrap);
     document.body.classList.add('ai-cf-lock');
     hydrateImages(wrap);
+    items.forEach(function (it) { aiConfirmUpdatePreview(it.id); });
     aiConfirmRefresh(st);
   });
 }
@@ -4115,6 +4220,7 @@ function aiConfirmClose(st, result) {
   const cf = st.confirm;
   if (cf.closed) return;
   cf.closed = true;
+  aiConfirmClearPreviewTimers(cf);
   const el = document.getElementById('ai-cf');
   if (el) el.remove();
   document.body.classList.remove('ai-cf-lock');
@@ -4199,6 +4305,11 @@ async function aiConfirmRe(st, id) {
     delete cfRef.failed[id];
     const ta = card ? card.querySelector('[data-cf-text]') : null;
     if (ta) ta.value = md;
+    if (cfRef.previewTimers && cfRef.previewTimers[id]) {
+      clearTimeout(cfRef.previewTimers[id]);
+      delete cfRef.previewTimers[id];
+    }
+    aiConfirmUpdatePreview(id);
     if (stateEl) { stateEl.className = 'ai-cf-state'; stateEl.textContent = '已重新识别'; }
     toast('重新识别完成', 1800);
   } catch (e) {
@@ -4478,6 +4589,7 @@ function onInput(e) {
     const id = t.dataset.cfText;
     st.confirm.draft[id] = t.value;
     st.confirm.dirty[id] = (t.value !== st.confirm.orig[id]);
+    aiConfirmSchedulePreview(st, id);
     return;
   }
   if (t.id === 'ai-keyword') {
